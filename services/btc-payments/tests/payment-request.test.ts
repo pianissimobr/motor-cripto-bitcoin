@@ -19,6 +19,7 @@ function build(options: { pixKey?: { pixKey: string } | null } = {}): Harness {
   const pixCharges = { created: 0 };
   const swap = { created: 0 };
   let stored: PaymentRequest | null = null;
+  let chargeRow: Record<string, unknown> | null = null;
 
   const now = new Date('2026-11-07T00:00:00.000Z');
   const repos = {
@@ -30,7 +31,11 @@ function build(options: { pixKey?: { pixKey: string } | null } = {}): Harness {
         externalId: String(input.externalId),
         amountFiatCents: input.amountFiatCents as bigint,
         currency: input.currency as 'BRL',
+        description: (input.description as string | null) ?? null,
+        destinationAddress: (input.destinationAddress as string | null) ?? null,
         rails: input.rails as string[],
+        payerName: (input.payerName as string | null) ?? null,
+        payerEmail: (input.payerEmail as string | null) ?? null,
         status: 'criando',
         pixChargeId: null,
         swapOrderId: null,
@@ -54,6 +59,8 @@ function build(options: { pixKey?: { pixKey: string } | null } = {}): Harness {
       return updated;
     },
     findPaymentRequestById: async (id: string) => rows.find((row) => row.id === id) ?? null,
+    findClientById: async () => ({ id: CLIENT_ID, name: 'Loja Teste' }),
+    findPixChargeById: async () => chargeRow,
     findClientPixKeyByClientId: async () =>
       options.pixKey
         ? {
@@ -72,8 +79,52 @@ function build(options: { pixKey?: { pixKey: string } | null } = {}): Harness {
   } as unknown as Repositories;
 
   const pixChargeService = {
-    create: async () => {
+    create: async (input: Record<string, unknown>) => {
       pixCharges.created += 1;
+      chargeRow = {
+        id: 'pc_1',
+        clientId: CLIENT_ID,
+        externalId: 'x',
+        provider: 'lunium',
+        providerExternalId: 'pix_pc_1',
+        providerChargeId: null,
+        providerStatus: null,
+        providerSettlementStatus: null,
+        status: 'pendente',
+        settlementStatus: 'nao_iniciado',
+        amountBrlCents: 10_000n,
+        asset: 'USDC',
+        chain: 'polygon',
+        destinationAddress: null,
+        qrCopypaste: '000201-pix',
+        qrImageUrl: null,
+        expiresAt: null,
+        paidAt: null,
+        settledAt: null,
+        e2e: null,
+        payerName: (input.payerName as string | null) ?? null,
+        payerEmail: (input.payerEmail as string | null) ?? null,
+        payerTaxHash: 'hash',
+        payerTaxLast4: '0191',
+        feeLuniumBps: null,
+        feeLuniumFixedCents: null,
+        feePartnerBps: null,
+        feeTotalCents: null,
+        netCents: null,
+        assetAmountMinor: null,
+        withdrawFee: null,
+        settlementTxHash: null,
+        settlementTxUrl: null,
+        providerPayload: null,
+        error: null,
+        attempts: 0,
+        lastCheckedAt: null,
+        payoutId: null,
+        metadata: null,
+        version: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
       return {
         dto: {
           id: 'pc_1',
@@ -87,12 +138,25 @@ function build(options: { pixKey?: { pixKey: string } | null } = {}): Harness {
           chain: 'polygon',
           pix: { qr_copypaste: '000201-pix', qr_image_url: null, qr_svg: null, expires_at: null },
           payout_id: null,
+          payer_name: (input.payerName as string | null) ?? null,
+          payer_email: (input.payerEmail as string | null) ?? null,
+          payer_tax_last4: '0191',
           error: null,
           created_at: now.toISOString(),
           updated_at: now.toISOString(),
         },
         reused: false,
       };
+    },
+    updatePayerData: async (_id: string, input: Record<string, unknown>) => {
+      if (chargeRow) {
+        chargeRow = {
+          ...chargeRow,
+          ...(input.payerName !== undefined ? { payerName: input.payerName } : {}),
+          ...(input.payerEmail !== undefined ? { payerEmail: input.payerEmail } : {}),
+        };
+      }
+      return pixChargeService.getById();
     },
     getById: async () => ({
       id: 'pc_1',
@@ -106,9 +170,26 @@ function build(options: { pixKey?: { pixKey: string } | null } = {}): Harness {
       chain: 'polygon',
       pix: { qr_copypaste: '000201-pix', qr_image_url: null, qr_svg: null, expires_at: null },
       payout_id: null,
+      payer_name: (chargeRow?.payerName as string | null) ?? null,
+      payer_email: (chargeRow?.payerEmail as string | null) ?? null,
+      payer_tax_last4: '0191',
       error: null,
       created_at: now.toISOString(),
       updated_at: now.toISOString(),
+    }),
+    getPublicById: async () => ({
+      id: 'pc_1',
+      status: 'pendente',
+      settlement_status: 'nao_iniciado',
+      amount_brl_cents: '10000',
+      asset: 'USDC',
+      chain: 'polygon',
+      pix: { qr_copypaste: '000201-pix', qr_image_url: null, qr_svg: '<svg/>' },
+      e2e: null,
+      paid_at: null,
+      settled_at: null,
+      expires_at: null,
+      error: null,
     }),
   };
 
@@ -197,17 +278,51 @@ describe('PaymentRequestService', () => {
     expect(dto.amount_cents).toBe('10000');
   });
 
-  it('exige o CPF do pagador no trilho Pix', async () => {
-    const { service } = build();
-    await expect(
-      service.create({
-        clientId: CLIENT_ID,
-        externalId: 'pedido_1',
-        amountFiatCents: 10_000n,
-        currency: 'BRL',
-        rails: ['pix'],
-      }),
-    ).rejects.toThrow(/CPF/);
+  it('sem CPF, adia o Pix para o checkout', async () => {
+    const { service, pixCharges, swap } = build();
+    const { dto } = await service.create({
+      clientId: CLIENT_ID,
+      externalId: 'pedido_1',
+      amountFiatCents: 10_000n,
+      currency: 'BRL',
+      rails: ['pix'],
+    });
+
+    expect(pixCharges.created).toBe(0);
+    expect(swap.created).toBe(0);
+    expect(dto.options.pix).toBeNull();
+    expect(dto.payer_tax_number_set).toBe(false);
+    expect(dto.status).toBe('pendente');
+  });
+
+  it('gera o Pix no checkout quando o CPF ficou para depois', async () => {
+    const { service, pixCharges } = build();
+    const { dto } = await service.create({
+      clientId: CLIENT_ID,
+      externalId: 'pedido_checkout',
+      amountFiatCents: 10_000n,
+      currency: 'BRL',
+      rails: ['pix'],
+    });
+
+    const before = await service.publicCheckout(dto.id);
+    expect(before.pix.payment).toBeNull();
+    expect(before.pix.payer.tax_number_set).toBe(false);
+    expect(pixCharges.created).toBe(0);
+
+    const after = await service.choosePix(dto.id, {
+      payerName: 'Maria Souza',
+      payerEmail: 'maria@example.com',
+      payerTaxNumber: '000.000.001-91',
+    });
+
+    expect(pixCharges.created).toBe(1);
+    expect(after.pix.payment?.qr_copypaste).toBe('000201-pix');
+    expect(after.pix.payer).toEqual({
+      tax_number_set: true,
+      name_set: true,
+      email_set: true,
+    });
   });
 
   it('inclui o Pix direto quando o usuario tem chave Pix', async () => {

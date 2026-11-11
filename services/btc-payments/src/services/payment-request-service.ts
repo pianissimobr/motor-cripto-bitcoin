@@ -5,14 +5,16 @@ import type { Repositories } from '../db/repositories.js';
 import { buildBrCode, maskPixKey } from '../domain/brcode.js';
 import {
   ConflictError,
+  NotFoundError,
   ServiceUnavailableError,
   ValidationError,
 } from '../domain/errors.js';
 import type { PaymentRequest } from '../db/repositories.js';
 import type { PixChargeStatus, SwapStatus } from '../domain/types.js';
 import type { Logger } from '../logger.js';
-import type { PixChargeService } from './pix-charge-service.js';
+import { normalizePayerTax, type PixChargeService } from './pix-charge-service.js';
 import type { SwapService } from './swap-service.js';
+import { blindIndex } from '../crypto/hmac.js';
 
 export type PaymentRequestRail = 'pix' | 'bitcoin' | 'pix_direto';
 
@@ -39,6 +41,7 @@ export type CreatePaymentRequestInput = {
   rails?: PaymentRequestRail[];
   payerTaxNumber?: string | null;
   payerName?: string | null;
+  payerEmail?: string | null;
   description?: string | null;
   expiresInSeconds?: number;
   metadata?: Record<string, unknown> | null;
@@ -51,9 +54,14 @@ export type PaymentRequestDto = {
   external_id: string;
   amount_cents: string;
   currency: 'BRL' | 'USD';
+  description: string | null;
   status: PaymentRequest['status'];
   /** Trilho que o motor viu pago (`pix` ou `bitcoin`); `null` antes disso. */
   paid_rail: 'pix' | 'bitcoin' | null;
+  payer_name: string | null;
+  payer_email: string | null;
+  /** `true` quando o CPF/CNPJ ja foi informado e a cobranca Pix ja existe. */
+  payer_tax_number_set: boolean;
   expires_at: string | null;
   options: {
     pix: {
@@ -88,6 +96,44 @@ export type PaymentRequestDto = {
   };
   created_at: string;
   updated_at: string;
+};
+
+export type PaymentRequestCheckout = {
+  id: string;
+  status: PaymentRequest['status'];
+  amount_cents: string;
+  currency: 'BRL' | 'USD';
+  description: string | null;
+  merchant_name: string;
+  rails: string[];
+  expires_at: string | null;
+  /** Quando o Pix ja foi gerado (CPF informado no painel). */
+  pix: {
+    payment: {
+      status: PixChargeStatus;
+      qr_copypaste: string | null;
+      qr_svg: string | null;
+      expires_at: string | null;
+    } | null;
+    payer: {
+      tax_number_set: boolean;
+      name_set: boolean;
+      email_set: boolean;
+    };
+  };
+  bitcoin: {
+    status: SwapStatus;
+    address: string | null;
+    amount_btc: string;
+    bip21: string | null;
+    qr_svg: string | null;
+    expires_at: string | null;
+  } | null;
+  pix_direto: {
+    br_code: string;
+    qr_svg: string | null;
+    amount: string;
+  } | null;
 };
 
 /** Estados finais em que o trilho nao recebe mais pagamento. */
@@ -169,11 +215,6 @@ export class PaymentRequestService {
     if (rails.length === 0) {
       throw new ValidationError('nenhum trilho disponivel para este pedido');
     }
-    if (rails.includes('pix') && !input.payerTaxNumber) {
-      throw new ValidationError(
-        'o trilho Pix exige o CPF/CNPJ do pagador (payer_tax_number)',
-      );
-    }
 
     const expiresAt = input.expiresInSeconds
       ? new Date(this.now().getTime() + input.expiresInSeconds * 1000)
@@ -184,7 +225,11 @@ export class PaymentRequestService {
       externalId: input.externalId,
       amountFiatCents: input.amountFiatCents,
       currency: input.currency,
+      description: input.description ?? null,
+      destinationAddress: input.destinationAddress ?? null,
       rails,
+      payerName: input.payerName ?? null,
+      payerEmail: input.payerEmail ?? null,
       expiresAt,
       metadata: input.metadata ?? null,
     });
@@ -236,7 +281,14 @@ export class PaymentRequestService {
     let swapOrderId: string | null = null;
     let pixDirect: PaymentRequest['pixDirect'] = null;
 
-    if (request.rails.includes('pix')) {
+    if (request.rails.includes('pix') && !this.deps.pixCharges) {
+      throw new ServiceUnavailableError('PIX indisponivel');
+    }
+
+    // O Pix so nasce agora quando o lojista ja informou o CPF. Sem CPF, o
+    // checkout pede os dados ao pagador e cria a cobranca naquele momento:
+    // quem contrata nem sempre e quem paga o Pix.
+    if (request.rails.includes('pix') && input.payerTaxNumber) {
       if (!this.deps.pixCharges) {
         throw new ServiceUnavailableError('PIX indisponivel');
       }
@@ -244,9 +296,10 @@ export class PaymentRequestService {
         clientId: input.clientId,
         externalId: `${input.externalId}:pix`,
         amountBrlCents: input.amountFiatCents,
-        payerTaxNumber: input.payerTaxNumber!,
+        payerTaxNumber: input.payerTaxNumber,
         ...(input.destinationAddress ? { destinationAddress: input.destinationAddress } : {}),
         ...(input.payerName ? { payerName: input.payerName } : {}),
+        ...(input.payerEmail ? { payerEmail: input.payerEmail } : {}),
         ...(input.metadata ? { metadata: input.metadata } : {}),
       });
       pixChargeId = charge.dto.id;
@@ -308,13 +361,246 @@ export class PaymentRequestService {
     return this.toDto(request);
   }
 
+  /** Marca o pedido como expirado quando a validade passou. */
+  private async expireIfDue(request: PaymentRequest): Promise<PaymentRequest> {
+    if (
+      request.status !== 'pendente' ||
+      !request.expiresAt ||
+      request.expiresAt.getTime() > this.now().getTime()
+    ) {
+      return request;
+    }
+    const updated = await this.deps.repos.updatePaymentRequest({
+      id: request.id,
+      status: 'expirado',
+    });
+    return updated ?? request;
+  }
+
+  private assertPayable(request: PaymentRequest): void {
+    if (request.status === 'expirado') {
+      throw new ConflictError('este pagamento expirou');
+    }
+    if (request.status !== 'pendente') {
+      throw new ConflictError('este pagamento nao aceita mais pagamento');
+    }
+    if (request.expiresAt && request.expiresAt.getTime() <= this.now().getTime()) {
+      throw new ConflictError('este pagamento expirou');
+    }
+  }
+
+  /**
+   * Estado publico do checkout: valor, trilhos e o que ja esta pronto.
+   *
+   * Nao devolve CPF, nome ou e-mail do pagador — so se cada dado ja foi
+   * informado. O link pode ser encaminhado, e PII nao precisa viajar nele.
+   */
+  async publicCheckout(id: string): Promise<PaymentRequestCheckout> {
+    let request = await this.deps.repos.findPaymentRequestById(id);
+    if (!request) throw new NotFoundError('pedido de pagamento nao encontrado');
+    request = await this.expireIfDue(request);
+    const client = await this.deps.repos.findClientById(request.clientId);
+
+    let pix: PaymentRequestCheckout['pix'] = {
+      payment: null,
+      payer: { tax_number_set: false, name_set: false, email_set: false },
+    };
+    if (request.rails.includes('pix') && this.deps.pixCharges) {
+      if (request.pixChargeId) {
+        const charge = await this.deps.pixCharges
+          .getPublicById(request.pixChargeId)
+          .catch(() => null);
+        if (charge) {
+          pix.payment = {
+            status: charge.status,
+            qr_copypaste: charge.pix.qr_copypaste,
+            qr_svg: charge.pix.qr_svg,
+            expires_at: charge.expires_at,
+          };
+        }
+        const local = await this.deps.repos.findPixChargeById(request.pixChargeId);
+        if (local) {
+          pix.payer = {
+            tax_number_set: Boolean(local.payerTaxHash),
+            name_set: Boolean(local.payerName ?? request.payerName),
+            email_set: Boolean(local.payerEmail ?? request.payerEmail),
+          };
+        }
+      } else {
+        pix.payer = {
+          tax_number_set: false,
+          name_set: Boolean(request.payerName),
+          email_set: Boolean(request.payerEmail),
+        };
+      }
+    }
+
+    let bitcoin: PaymentRequestCheckout['bitcoin'] = null;
+    if (request.rails.includes('bitcoin') && this.deps.swap && request.swapOrderId) {
+      const order = await this.deps.swap.get(request.swapOrderId, request.clientId);
+      if (order) {
+        bitcoin = {
+          status: order.status,
+          address: order.bitcoin.address,
+          amount_btc: order.bitcoin.amount_btc,
+          bip21: order.bitcoin.bip21,
+          qr_svg: order.bitcoin.qr_svg,
+          expires_at: order.bitcoin.expires_at,
+        };
+      }
+    }
+
+    let pixDireto: PaymentRequestCheckout['pix_direto'] = null;
+    if (request.rails.includes('pix_direto') && request.pixDirect) {
+      pixDireto = {
+        br_code: request.pixDirect.br_code,
+        qr_svg: await QRCode.toString(request.pixDirect.br_code, {
+          type: 'svg',
+          margin: 1,
+          width: 240,
+        }).catch(() => null),
+        amount: request.pixDirect.amount,
+      };
+    }
+
+    // O status gravado do pedido so muda quando o worker/derivacao roda; aqui
+    // o checkout precisa enxergar o Pagamento do Pix/Bitcoin no mesmo instante.
+    const derived = deriveRequestStatus({
+      stored: request.status,
+      pix: pix.payment?.status ?? null,
+      bitcoin: bitcoin?.status ?? null,
+      hasPixDirect: pixDireto !== null,
+    });
+
+    return {
+      id: request.id,
+      status: derived.status,
+      amount_cents: request.amountFiatCents.toString(),
+      currency: request.currency,
+      description: request.description,
+      merchant_name: client?.name ?? '',
+      rails: request.rails,
+      expires_at: iso(request.expiresAt),
+      pix,
+      bitcoin,
+      pix_direto: pixDireto,
+    };
+  }
+
+  /**
+   * Pagador escolheu Pix no checkout.
+   *
+   * Sem CPF previo (o caso do link criado no painel), a cobranca so e criada
+   * aqui, com os dados de quem realmente paga. Quando o painel ja informou o
+   * CPF, a cobranca existe e este metodo apenas completa nome/e-mail.
+   */
+  async choosePix(
+    id: string,
+    input: {
+      payerTaxNumber?: string | null;
+      payerName?: string | null;
+      payerEmail?: string | null;
+    },
+  ): Promise<PaymentRequestCheckout> {
+    let request = await this.deps.repos.findPaymentRequestById(id);
+    if (!request) throw new NotFoundError('pedido de pagamento nao encontrado');
+    request = await this.expireIfDue(request);
+    this.assertPayable(request);
+    if (!request.rails.includes('pix')) {
+      throw new ValidationError('Pix indisponivel neste pagamento');
+    }
+    if (!this.deps.pixCharges) throw new ServiceUnavailableError('PIX indisponivel');
+
+    const existing = request.pixChargeId
+      ? await this.deps.repos.findPixChargeById(request.pixChargeId)
+      : null;
+    const payerName = input.payerName?.trim() || existing?.payerName || request.payerName;
+    const payerEmail = input.payerEmail?.trim() || existing?.payerEmail || request.payerEmail;
+    if (!payerName) throw new ValidationError('informe o nome de quem vai pagar');
+    if (!payerEmail) throw new ValidationError('informe o e-mail de quem vai pagar');
+
+    if (existing) {
+      if (input.payerTaxNumber) {
+        const tax = normalizePayerTax(input.payerTaxNumber);
+        const hash = blindIndex(this.deps.config.crypto.payerTaxBlindKey, tax);
+        if (existing.payerTaxHash && existing.payerTaxHash !== hash) {
+          throw new ConflictError('este Pix ja foi gerado com outro CPF/CNPJ');
+        }
+      }
+      await this.deps.pixCharges.updatePayerData(existing.id, {
+        payerName,
+        payerEmail,
+      });
+      await this.deps.repos.updatePaymentRequest({
+        id: request.id,
+        payerName,
+        payerEmail,
+      });
+      return this.publicCheckout(request.id);
+    }
+
+    if (!input.payerTaxNumber) {
+      throw new ValidationError('informe o CPF/CNPJ de quem vai pagar');
+    }
+    const created = await this.deps.pixCharges.create({
+      clientId: request.clientId,
+      externalId: `${request.externalId}:pix`,
+      amountBrlCents: request.amountFiatCents,
+      payerTaxNumber: input.payerTaxNumber,
+      payerName,
+      payerEmail,
+      ...(request.destinationAddress
+        ? { destinationAddress: request.destinationAddress }
+        : {}),
+      metadata: { payment_request_id: request.id },
+    });
+    await this.deps.repos.updatePaymentRequest({
+      id: request.id,
+      pixChargeId: created.dto.id,
+      payerName,
+      payerEmail,
+    });
+    return this.publicCheckout(request.id);
+  }
+
+  /** Pagador escolheu cripto: garante o pedido de swap e devolve o QR. */
+  async chooseBitcoin(id: string): Promise<PaymentRequestCheckout> {
+    let request = await this.deps.repos.findPaymentRequestById(id);
+    if (!request) throw new NotFoundError('pedido de pagamento nao encontrado');
+    request = await this.expireIfDue(request);
+    this.assertPayable(request);
+    if (!request.rails.includes('bitcoin')) {
+      throw new ValidationError('Bitcoin indisponivel neste pagamento');
+    }
+    if (!this.deps.swap) throw new ServiceUnavailableError('swap indisponivel');
+    if (!request.swapOrderId) {
+      const created = await this.deps.swap.create({
+        clientId: request.clientId,
+        externalId: `${request.externalId}:btc`,
+        amountFiatCents: request.amountFiatCents,
+        currency: request.currency,
+        ...(request.description ? { description: request.description } : {}),
+        metadata: { payment_request_id: request.id },
+      });
+      await this.deps.repos.updatePaymentRequest({
+        id: request.id,
+        swapOrderId: created.dto.id,
+      });
+    }
+    return this.publicCheckout(request.id);
+  }
+
   private async toDto(request: PaymentRequest): Promise<PaymentRequestDto> {
     let pix: PaymentRequestDto['options']['pix'] = null;
+    let payerName = request.payerName;
+    let payerEmail = request.payerEmail;
     if (request.pixChargeId && this.deps.pixCharges) {
       const charge = await this.deps.pixCharges.getById(
         request.clientId,
         request.pixChargeId,
       );
+      payerName = charge.payer_name ?? payerName;
+      payerEmail = charge.payer_email ?? payerEmail;
       pix = {
         charge_id: charge.id,
         status: charge.status,
@@ -364,8 +650,12 @@ export class PaymentRequestService {
       external_id: request.externalId,
       amount_cents: request.amountFiatCents.toString(),
       currency: request.currency,
+      description: request.description,
       status: derived.status,
       paid_rail: derived.paidRail,
+      payer_name: payerName,
+      payer_email: payerEmail,
+      payer_tax_number_set: request.pixChargeId !== null,
       expires_at: iso(request.expiresAt),
       options: { pix, bitcoin, pix_direto: pixDirect },
       created_at: request.createdAt.toISOString(),

@@ -319,6 +319,8 @@ export class DashService {
       externalId?: string | undefined;
       walletId?: string | undefined;
       payerTaxNumber?: string | undefined;
+      payerName?: string | undefined;
+      payerEmail?: string | undefined;
     },
   ) {
     if (!this.deps.paymentRequests) throw new ForbiddenError('links de pagamento indisponiveis');
@@ -344,12 +346,15 @@ export class DashService {
       rails: input.rails,
       ...(input.description ? { description: input.description } : {}),
       ...(input.payerTaxNumber ? { payerTaxNumber: input.payerTaxNumber } : {}),
+      ...(input.payerName ? { payerName: input.payerName } : {}),
+      ...(input.payerEmail ? { payerEmail: input.payerEmail } : {}),
       ...(destinationAddress ? { destinationAddress } : {}),
       metadata: { source: 'painel', user_id: user.id },
     });
     const base = this.deps.config.service.publicBaseUrl.replace(/\/+$/, '');
-    // A pagina publica de cada trilho: Pix (cobranca da Lunium) ou o pedido.
-    const payUrl = dto.options.pix?.charge_id ? `${base}/pay/${dto.options.pix.charge_id}` : null;
+    // O link sempre abre o checkout: o pagador escolhe Cripto ou Pix e, se o
+    // CPF nao foi informado no painel, o QR Pix nasce ali.
+    const payUrl = `${base}/pay/request/${dto.id}`;
     return { ...dto, pay_url: payUrl };
   }
 

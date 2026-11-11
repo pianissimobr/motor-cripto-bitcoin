@@ -429,7 +429,11 @@ export type PaymentRequest = {
   externalId: string;
   amountFiatCents: bigint;
   currency: 'BRL' | 'USD';
+  description: string | null;
+  destinationAddress: string | null;
   rails: string[];
+  payerName: string | null;
+  payerEmail: string | null;
   status:
     | 'criando'
     | 'pendente'
@@ -460,7 +464,11 @@ export type CreatePaymentRequestInput = {
   externalId: string;
   amountFiatCents: bigint;
   currency: 'BRL' | 'USD';
+  description?: string | null;
+  destinationAddress?: string | null;
   rails: string[];
+  payerName?: string | null;
+  payerEmail?: string | null;
   expiresAt?: Date | null;
   metadata?: Record<string, unknown> | null;
 };
@@ -471,6 +479,9 @@ export type UpdatePaymentRequestInput = {
   pixChargeId?: string | null;
   swapOrderId?: string | null;
   pixDirect?: PaymentRequest['pixDirect'];
+  description?: string | null;
+  payerName?: string | null;
+  payerEmail?: string | null;
   expiresAt?: Date | null;
   version?: number;
 };
@@ -484,6 +495,8 @@ export type CreatePixChargeInput = {
   asset?: 'USDC';
   chain?: SettlementChain;
   destinationAddress?: string | null;
+  payerName?: string | null;
+  payerEmail?: string | null;
   payerTaxHash?: string | null;
   payerTaxLast4?: string | null;
   metadata?: Record<string, unknown> | null;
@@ -503,6 +516,7 @@ export type UpdatePixChargeInput = {
   settledAt?: Date | null;
   e2e?: string | null;
   payerName?: string | null;
+  payerEmail?: string | null;
   feeLuniumBps?: number | null;
   feeLuniumFixedCents?: bigint | null;
   feePartnerBps?: number | null;
@@ -3022,6 +3036,8 @@ export function createRepositories(db: Db): Repositories {
           asset: input.asset ?? 'USDC',
           chain: input.chain ?? 'base',
           destinationAddress: input.destinationAddress ?? null,
+          payerName: input.payerName ?? null,
+          payerEmail: input.payerEmail ?? null,
           payerTaxHash: input.payerTaxHash ?? null,
           payerTaxLast4: input.payerTaxLast4 ?? null,
           metadata: input.metadata ?? null,
@@ -3156,7 +3172,11 @@ export function createRepositories(db: Db): Repositories {
           externalId: input.externalId,
           amountFiatCents: input.amountFiatCents,
           currency: input.currency,
+          description: input.description ?? null,
+          destinationAddress: input.destinationAddress ?? null,
           rails: input.rails,
+          payerName: input.payerName ?? null,
+          payerEmail: input.payerEmail ?? null,
           ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
           metadata: input.metadata ?? null,
         })
@@ -3230,6 +3250,9 @@ export function createRepositories(db: Db): Repositories {
             ? { swapOrderId: input.swapOrderId }
             : {}),
           ...(input.pixDirect !== undefined ? { pixDirect: input.pixDirect } : {}),
+          ...(input.description !== undefined ? { description: input.description } : {}),
+          ...(input.payerName !== undefined ? { payerName: input.payerName } : {}),
+          ...(input.payerEmail !== undefined ? { payerEmail: input.payerEmail } : {}),
           ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
           ...(input.version !== undefined ? { version: input.version } : {}),
           updatedAt: new Date(),
@@ -3862,6 +3885,7 @@ export function createRepositories(db: Db): Repositories {
           ...(input.settledAt !== undefined ? { settledAt: input.settledAt } : {}),
           ...(input.e2e !== undefined ? { e2e: input.e2e } : {}),
           ...(input.payerName !== undefined ? { payerName: input.payerName } : {}),
+          ...(input.payerEmail !== undefined ? { payerEmail: input.payerEmail } : {}),
           ...(input.feeLuniumBps !== undefined
             ? { feeLuniumBps: input.feeLuniumBps }
             : {}),

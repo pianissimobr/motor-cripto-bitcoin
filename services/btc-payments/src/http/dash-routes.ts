@@ -70,7 +70,10 @@ const paymentLinkSchema = z
     description: z.string().trim().max(200).optional(),
     external_id: z.string().trim().min(1).max(64).optional(),
     wallet_id: z.string().uuid().optional(),
+    /** Sem CPF: o checkout pede os dados ao pagador antes de gerar o QR. */
     payer_tax_number: z.string().trim().min(11).max(18).optional(),
+    payer_name: z.string().trim().max(200).optional(),
+    payer_email: z.string().trim().email().max(254).optional(),
   })
   .strict();
 
@@ -168,7 +171,7 @@ export function registerDashRoutes(app: FastifyInstance, deps: DashRoutesDeps): 
   app.post('/v1/dash/merchants/:merchantId/payment-links', opts, async (request, reply) => {
     const merchant = await merchantOf(request);
     const body = parse(paymentLinkSchema, request.body ?? {}, 'corpo');
-    const rails = body.rails ?? (body.payer_tax_number ? ['pix', 'bitcoin'] : ['bitcoin']);
+    const rails = body.rails ?? ['pix', 'bitcoin'];
     const created = await dash.createPaymentLink(request.dashUser!, merchant, {
       amountCents: decimalToCents(body.amount),
       currency: body.currency,
@@ -177,6 +180,8 @@ export function registerDashRoutes(app: FastifyInstance, deps: DashRoutesDeps): 
       externalId: body.external_id,
       walletId: body.wallet_id,
       payerTaxNumber: body.payer_tax_number,
+      payerName: body.payer_name,
+      payerEmail: body.payer_email,
     });
     return reply.status(201).send(created);
   });

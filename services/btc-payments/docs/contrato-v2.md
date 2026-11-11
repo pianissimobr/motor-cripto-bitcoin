@@ -504,8 +504,10 @@ Resposta (`201`, ou `200` quando o `external_id` ja existe):
 
 Regras:
 
-- `payer_tax_number` é **obrigatório** quando o trilho `pix` está na lista
-  (a LuniumPay exige o documento do pagador no nível `padrao`);
+- `payer_tax_number` é **opcional**: quando informado, o QR Pix já nasce na
+  criação; quando omitido, o Pix fica pendente e o QR é gerado no checkout
+  `/pay/request/{id}`, depois que o pagador preencher nome, e-mail e CPF/CNPJ
+  (a LuniumPay exige o documento no nível `padrao`);
 - `pix_direto` só aparece se o usuário tiver chave Pix configurada
   (`PUT /v1/user/pix-key`);
 - sem `rails`, o motor oferece `pix` e `bitcoin` (e `pix_direto` quando há

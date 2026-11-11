@@ -78,9 +78,14 @@ Resposta `201` (ou `200` com a mesma fatura quando o `order_id` se repete):
 - Em dólar (`USD`), a fatura aceita só Bitcoin, porque o Pix é em real.
 - O `ipn_callback_url` precisa ser HTTPS e não pode apontar para a rede interna.
 
-Na página `/i/:id`, o pagador escolhe Pix (informando o CPF ou CNPJ) ou Bitcoin.
-A cobrança só é criada nesse momento, uma por fatura. Depois de pago, ele volta
-para o `success_url`.
+Na página `/i/:id`, o pagador escolhe Pix (informando nome, e-mail e CPF/CNPJ)
+ou Bitcoin. A cobrança só é criada nesse momento, uma por fatura. Depois de
+pago, ele volta para o `success_url`.
+
+Nos **links de pagamento** do painel, o fluxo é o mesmo em `/pay/request/:id`:
+o pagador escolhe Cripto (sem cadastro) ou Pix (com nome, e-mail e CPF/CNPJ).
+O lojista pode informar o CPF na criação para já gerar o QR Pix, ou deixar para
+o pagador informar no checkout.
 
 ### Estados
 

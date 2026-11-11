@@ -264,9 +264,12 @@ usuario. O site manda o valor uma vez; o pagador escolhe o QR.
 }
 ```
 
-`payer_tax_number` e obrigatorio no trilho `pix`. `pix_direto` so aparece se o
-usuario tiver chave Pix cadastrada (`PUT /v1/user/pix-key`). Sem `rails`, o
-motor oferece `pix` e `bitcoin`.
+`payer_tax_number` e opcional. Sem ele, o motor adia a criacao do Pix: o QR e
+gerado quando o pagador informar nome, e-mail e CPF/CNPJ na pagina
+`/pay/request/{id}`. Isso permite mandar o link para quem realmente vai pagar,
+mesmo que o pedido tenha sido contratado por outra pessoa. `pix_direto` so
+aparece se o usuario tiver chave Pix cadastrada (`PUT /v1/user/pix-key`). Sem
+`rails`, o motor oferece `pix` e `bitcoin`.
 
 Resposta (201):
 

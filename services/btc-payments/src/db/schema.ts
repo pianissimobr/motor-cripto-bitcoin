@@ -818,6 +818,7 @@ export const pixCharges = pgTable(
     settledAt: timestamp('settled_at', { withTimezone: true, mode: 'date' }),
     e2e: text('e2e'),
     payerName: text('payer_name'),
+    payerEmail: text('payer_email'),
     payerTaxHash: text('payer_tax_hash'),
     payerTaxLast4: text('payer_tax_last4'),
     feeLuniumBps: integer('fee_lunium_bps'),
@@ -1145,8 +1146,17 @@ export const paymentRequests = pgTable(
     externalId: text('external_id').notNull(),
     amountFiatCents: bigint('amount_fiat_cents', { mode: 'bigint' }).notNull(),
     currency: text('currency').$type<'BRL' | 'USD'>().notNull().default('BRL'),
+    description: text('description'),
+    /** Carteira escolhida no painel para receber esta cobranca. */
+    destinationAddress: text('destination_address'),
     /** Trilhos oferecidos (`pix`, `bitcoin`, `pix_direto`). */
     rails: jsonb('rails').$type<string[]>().notNull(),
+    /**
+     * Dados do pagador informados pelo lojista no painel. O CPF nunca fica
+     * aqui: ele so existe (cifrado em hash) na cobranca Pix criada.
+     */
+    payerName: text('payer_name'),
+    payerEmail: text('payer_email'),
     status: text('status')
       .$type<
         | 'criando'

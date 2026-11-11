@@ -156,8 +156,21 @@ export function registerInvoiceRoutes(app: FastifyInstance, deps: { invoices: In
 
   app.post('/i/:id/pix', { config: PUBLIC_POST }, async (request) => {
     const { id } = parse(idParams, request.params, 'fatura');
-    const body = parse(z.object({ payer_tax_number: z.string().trim().min(11).max(18) }).strict(), request.body ?? {}, 'corpo');
-    return invoices.choosePix(id, body.payer_tax_number);
+    const body = parse(
+      z
+        .object({
+          payer_tax_number: z.string().trim().min(11).max(18),
+          payer_name: z.string().trim().min(1).max(200).optional(),
+          payer_email: z.string().trim().email().max(254).optional(),
+        })
+        .strict(),
+      request.body ?? {},
+      'corpo',
+    );
+    return invoices.choosePix(id, body.payer_tax_number, {
+      ...(body.payer_name ? { name: body.payer_name } : {}),
+      ...(body.payer_email ? { email: body.payer_email } : {}),
+    });
   });
 
   app.post('/i/:id/bitcoin', { config: PUBLIC_POST }, async (request) => {

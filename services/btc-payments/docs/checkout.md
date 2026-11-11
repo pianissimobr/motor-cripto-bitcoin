@@ -8,6 +8,12 @@ fundos.
 - `GET /pay/:id` — página pública do pagamento. O `id` é o da
   `payment_intent` (checkout em BTC) **ou** da `pix_charge` (checkout Pix):
   a página mostra o QR do trilho correspondente.
+- `GET /pay/request/:id` — checkout de um **pedido de pagamento**. Mostra o
+  valor e deixa o pagador escolher:
+  - **Cripto (Bitcoin)**: não pede nenhum dado; mostra o QR/endereço na hora;
+  - **Pix**: pede **nome, e-mail e CPF/CNPJ** e só então gera o QR.
+- `GET /pay/request/:id/state` — estado do checkout em JSON (o que já está
+  pronto e se nome/e-mail/CPF já foram informados).
 - `GET /pay/:id/status` — status em JSON:
 
 ```json
@@ -20,6 +26,19 @@ fundos.
   "expires_at": "2026-10-31T..."
 }
 ```
+
+## Pedido com Cripto ou Pix
+
+`POST /v1/payment-requests` cria o pedido e o link `/pay/request/{id}`. O
+lojista pode:
+
+- informar o `payer_tax_number` na criação: o QR Pix nasce pronto; ou
+- omitir o `payer_tax_number`: o QR Pix só é gerado depois que o pagador
+  preencher nome, e-mail e CPF no checkout. É o caso em que quem contrata não
+  é quem paga o Pix.
+
+No painel, a tela **Links de pagamento** oferece essa escolha antes de gerar a
+cobrança.
 
 ## Criando uma cobrança
 

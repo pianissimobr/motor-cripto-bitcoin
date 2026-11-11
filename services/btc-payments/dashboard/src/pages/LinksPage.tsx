@@ -35,7 +35,8 @@ export default function LinksPage() {
     queryFn: () => api<PaymentPage>(`/v1/dash/merchants/${merchantId}/payments?kind=request&limit=10`),
   });
   const [form, setForm] = useState({ amount: '', currency: 'BRL', description: '', external_id: '', wallet_id: '', payer_tax_number: '' });
-  const [rails, setRails] = useState({ bitcoin: true, pix: false, pix_direto: false });
+  const [rails, setRails] = useState({ bitcoin: true, pix: true, pix_direto: false });
+  const [taxMode, setTaxMode] = useState<'checkout' | 'now'>('checkout');
   const [created, setCreated] = useState<Created | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,6 +47,10 @@ export default function LinksPage() {
     const chosen = (Object.keys(rails) as (keyof typeof rails)[]).filter((k) => rails[k]);
     if (chosen.length === 0) {
       setError('Escolha ao menos um meio de pagamento.');
+      return;
+    }
+    if (rails.pix && taxMode === 'now' && !form.payer_tax_number.trim()) {
+      setError('Informe o CPF/CNPJ ou escolha pedir os dados no checkout.');
       return;
     }
     setBusy(true);
@@ -60,7 +65,9 @@ export default function LinksPage() {
           ...(form.description.trim() ? { description: form.description.trim() } : {}),
           ...(form.external_id.trim() ? { external_id: form.external_id.trim() } : {}),
           ...(form.wallet_id ? { wallet_id: form.wallet_id } : {}),
-          ...(rails.pix && form.payer_tax_number.trim() ? { payer_tax_number: form.payer_tax_number.trim() } : {}),
+          ...(rails.pix && taxMode === 'now' && form.payer_tax_number.trim()
+            ? { payer_tax_number: form.payer_tax_number.trim() }
+            : {}),
         },
       });
       setCreated(result);
@@ -107,7 +114,7 @@ export default function LinksPage() {
               <legend className="field-label">Meios de pagamento</legend>
               <label className="check">
                 <input type="checkbox" checked={rails.bitcoin} onChange={(e) => setRails({ ...rails, bitcoin: e.target.checked })} />
-                <span>Bitcoin (convertido em dólar digital)</span>
+                <span>Cripto (Bitcoin, convertido em dólar digital)</span>
               </label>
               <label className="check">
                 <input type="checkbox" checked={rails.pix} onChange={(e) => setRails({ ...rails, pix: e.target.checked })} />
@@ -119,9 +126,39 @@ export default function LinksPage() {
               </label>
             </fieldset>
             {rails.pix && (
-              <Field label="CPF/CNPJ de quem vai pagar" hint="Exigido pelo Pix convertido. Na página de pagamento hospedada isso será pedido ao cliente.">
-                <input value={form.payer_tax_number} onChange={set('payer_tax_number')} required />
-              </Field>
+              <fieldset className="rails">
+                <legend className="field-label">CPF/CNPJ do pagador</legend>
+                <label className="check">
+                  <input
+                    type="radio"
+                    name="tax-mode"
+                    checked={taxMode === 'checkout'}
+                    onChange={() => setTaxMode('checkout')}
+                  />
+                  <span>
+                    Pedir no checkout <span className="muted small">(recomendado quando quem paga não é quem contratou)</span>
+                  </span>
+                </label>
+                <label className="check">
+                  <input
+                    type="radio"
+                    name="tax-mode"
+                    checked={taxMode === 'now'}
+                    onChange={() => setTaxMode('now')}
+                  />
+                  <span>Informar agora e já gerar o QR Pix</span>
+                </label>
+                {taxMode === 'now' && (
+                  <Field label="CPF/CNPJ" hint="O QR Pix nasce pronto. Nome e e-mail ainda podem ser pedidos no checkout.">
+                    <input value={form.payer_tax_number} onChange={set('payer_tax_number')} required />
+                  </Field>
+                )}
+                {taxMode === 'checkout' && (
+                  <p className="muted small">
+                    O pagador informa nome, e-mail e CPF no checkout; o QR Pix é gerado só depois.
+                  </p>
+                )}
+              </fieldset>
             )}
             {wallets.data && wallets.data.wallets.length > 1 && (
               <Field label="Carteira que recebe">
@@ -149,9 +186,16 @@ export default function LinksPage() {
                 <strong>{money(created.amount_cents, created.currency)}</strong>
               </div>
               {created.pay_url && (
-                <div className="secret-row">
-                  <code>{created.pay_url}</code>
-                  <CopyButton value={created.pay_url} />
+                <div>
+                  <h3>Link do checkout</h3>
+                  <div className="secret-row">
+                    <code>{created.pay_url}</code>
+                    <CopyButton value={created.pay_url} />
+                  </div>
+                  <p className="muted small">
+                    O pagador escolhe entre Cripto e Pix. Se você não informou o CPF agora,
+                    o QR Pix é gerado depois que ele preencher nome, e-mail e CPF.
+                  </p>
                 </div>
               )}
               {created.options.pix?.qr_copypaste && (

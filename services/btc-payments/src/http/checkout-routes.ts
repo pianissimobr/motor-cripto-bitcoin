@@ -1,7 +1,12 @@
-import type { FastifyInstance } from 'fastify';
-import { NotFoundError } from '../domain/errors.js';
+import type { FastifyInstance, FastifyReply } from 'fastify';
+import { z } from 'zod';
+import { NotFoundError, ValidationError } from '../domain/errors.js';
 import type { PaymentIntentService } from '../services/payment-intent-service.js';
 import type { PixChargeService } from '../services/pix-charge-service.js';
+import type {
+  PaymentRequestCheckout,
+  PaymentRequestService,
+} from '../services/payment-request-service.js';
 
 const STATUS_LABEL: Record<string, string> = {
   criando: 'Preparando',
@@ -94,6 +99,59 @@ function centsToBrl(cents: string): string {
   return `R$ ${whole.toString()},${fraction}`;
 }
 
+function formatMoney(cents: string, currency: string): string {
+  if (currency === 'USD') {
+    const value = BigInt(cents);
+    return `US$ ${value / 100n}.${(value % 100n).toString().padStart(2, '0')}`;
+  }
+  return centsToBrl(cents);
+}
+
+/**
+ * Casca do checkout de pedido de pagamento. O `/checkout-request.js` busca o
+ * estado e monta a escolha entre Cripto e Pix.
+ */
+function paymentRequestCheckoutHtml(state: PaymentRequestCheckout): string {
+  const value = formatMoney(state.amount_cents, state.currency);
+  return `<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Pagamento ${escapeHtml(value)} · ${escapeHtml(state.merchant_name)}</title>
+<link rel="stylesheet" href="/checkout-request.css">
+</head>
+<body>
+<main class="checkout" id="checkout" data-id="${escapeHtml(state.id)}">
+  <header>
+    <div class="merchant">${escapeHtml(state.merchant_name)}</div>
+    <div class="amount">${escapeHtml(value)}</div>
+    ${state.description ? `<div class="desc">${escapeHtml(state.description)}</div>` : ''}
+  </header>
+  <section id="app"><p class="muted">Carregando…</p></section>
+  <footer>Pagamento processado por LibreFlow Pay</footer>
+</main>
+<script src="/checkout-request.js" defer></script>
+</body>
+</html>`;
+}
+
+const pixPayerSchema = z
+  .object({
+    payer_name: z.string().trim().min(1).max(200).optional(),
+    payer_email: z.string().trim().email().max(254).optional(),
+    payer_tax_number: z.string().trim().min(11).max(18).optional(),
+  })
+  .strict();
+
+function parseBody<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
+  const result = schema.safeParse(value ?? {});
+  if (!result.success) throw new ValidationError(`${what} invalido`, result.error.issues);
+  return result.data;
+}
+
 /**
  * Pagina publica do checkout PIX (C9).
  *
@@ -132,29 +190,82 @@ export function pixCheckoutHtml(dto: Awaited<ReturnType<PixChargeService['getPub
 
 export function registerCheckoutRoutes(
   app: FastifyInstance,
-  deps: { paymentIntents: PaymentIntentService; pixCharges?: PixChargeService },
+  deps: {
+    paymentIntents: PaymentIntentService;
+    pixCharges?: PixChargeService;
+    paymentRequests?: PaymentRequestService;
+  },
 ): void {
+  const sendCheckout = (reply: FastifyReply, html: string) =>
+    reply
+      .header('cache-control', 'no-store')
+      .header('x-robots-tag', 'noindex, nofollow')
+      .type('text/html; charset=utf-8')
+      .send(html);
+
+  // Checkout de pedido de pagamento: escolhe Cripto ou Pix. O link gerado
+  // pelo painel aponta para ca, mesmo quando o Pix ja nasceu com CPF.
+  app.get('/pay/request/:id', async (request, reply) => {
+    const params = request.params as { id: string };
+    assertPublicId(params.id);
+    if (!deps.paymentRequests) throw new NotFoundError('cobranca nao encontrada');
+    const state = await deps.paymentRequests.publicCheckout(params.id);
+    return sendCheckout(reply, paymentRequestCheckoutHtml(state));
+  });
+
+  app.get('/pay/request/:id/state', async (request, reply) => {
+    const params = request.params as { id: string };
+    assertPublicId(params.id);
+    if (!deps.paymentRequests) throw new NotFoundError('cobranca nao encontrada');
+    return reply
+      .header('cache-control', 'no-store')
+      .send(await deps.paymentRequests.publicCheckout(params.id));
+  });
+
+  app.post(
+    '/pay/request/:id/pix',
+    { config: { rateLimit: { max: 20, timeWindow: 60_000 } } },
+    async (request) => {
+      const params = request.params as { id: string };
+      assertPublicId(params.id);
+      if (!deps.paymentRequests) throw new NotFoundError('cobranca nao encontrada');
+      const body = parseBody(pixPayerSchema, request.body, 'corpo');
+      return deps.paymentRequests.choosePix(params.id, {
+        ...(body.payer_name ? { payerName: body.payer_name } : {}),
+        ...(body.payer_email ? { payerEmail: body.payer_email } : {}),
+        ...(body.payer_tax_number ? { payerTaxNumber: body.payer_tax_number } : {}),
+      });
+    },
+  );
+
+  app.post(
+    '/pay/request/:id/bitcoin',
+    { config: { rateLimit: { max: 20, timeWindow: 60_000 } } },
+    async (request) => {
+      const params = request.params as { id: string };
+      assertPublicId(params.id);
+      if (!deps.paymentRequests) throw new NotFoundError('cobranca nao encontrada');
+      return deps.paymentRequests.chooseBitcoin(params.id);
+    },
+  );
+
   app.get('/pay/:id', async (request, reply) => {
     const params = request.params as { id: string };
     assertPublicId(params.id);
     if (deps.pixCharges) {
       const pix = await deps.pixCharges.getPublicById(params.id).catch(() => null);
-      if (pix) {
-        return reply
-          .header('cache-control', 'no-store')
-          .header('x-robots-tag', 'noindex, nofollow')
-          .type('text/html; charset=utf-8')
-          .send(pixCheckoutHtml(pix));
-      }
+      if (pix) return sendCheckout(reply, pixCheckoutHtml(pix));
     }
     const dto = await deps.paymentIntents.getPublicById(params.id);
-    if (!dto) throw new NotFoundError('cobranca nao encontrada');
-    const html = checkoutHtml(dto);
-    return reply
-      .header('cache-control', 'no-store')
-      .header('x-robots-tag', 'noindex, nofollow')
-      .type('text/html; charset=utf-8')
-      .send(html);
+    if (dto) return sendCheckout(reply, checkoutHtml(dto));
+    // Compatibilidade: um id de pedido de pagamento tambem abre o checkout.
+    if (deps.paymentRequests) {
+      const state = await deps.paymentRequests
+        .publicCheckout(params.id)
+        .catch(() => null);
+      if (state) return sendCheckout(reply, paymentRequestCheckoutHtml(state));
+    }
+    throw new NotFoundError('cobranca nao encontrada');
   });
 
   app.get('/pay/:id/status', async (request) => {

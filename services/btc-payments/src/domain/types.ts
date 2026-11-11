@@ -492,6 +492,7 @@ export type PixCharge = {
   settledAt: Date | null;
   e2e: string | null;
   payerName: string | null;
+  payerEmail: string | null;
   payerTaxHash: string | null;
   payerTaxLast4: string | null;
   feeLuniumBps: number | null;

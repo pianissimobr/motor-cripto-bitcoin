@@ -121,9 +121,21 @@
       b.onclick = () => choose('/pix-direto', {});
       app.append(el('p', { class: 'muted' }, 'Pague pelo app do seu banco com Pix.'), b);
     } else if (tab === 'pix') {
+      const name = el('input', { id: 'payer-name', autocomplete: 'name', placeholder: 'Nome completo', required: true, maxlength: 200 });
+      const email = el('input', { id: 'payer-email', type: 'email', autocomplete: 'email', placeholder: 'voce@email.com', required: true, maxlength: 254 });
       const input = el('input', { id: 'tax', inputmode: 'numeric', autocomplete: 'off', placeholder: '000.000.000-00', required: true, maxlength: 18 });
-      const form = el('form', {}, el('label', { for: 'tax' }, 'CPF ou CNPJ de quem vai pagar'), input, el('button', { class: 'btn', disabled: busy }, busy ? 'Gerando…' : 'Gerar Pix'));
-      form.onsubmit = (e) => { e.preventDefault(); choose('/pix', { payer_tax_number: input.value }); };
+      const form = el(
+        'form',
+        {},
+        el('label', { for: 'payer-name' }, 'Nome de quem vai pagar'), name,
+        el('label', { for: 'payer-email' }, 'E-mail'), email,
+        el('label', { for: 'tax' }, 'CPF ou CNPJ de quem vai pagar'), input,
+        el('button', { class: 'btn', disabled: busy }, busy ? 'Gerando…' : 'Gerar Pix'),
+      );
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        choose('/pix', { payer_name: name.value, payer_email: email.value, payer_tax_number: input.value });
+      };
       app.append(form, el('p', { class: 'hint' }, 'O CPF é exigido pelo Pix para identificar o pagador.'));
     } else {
       const b = el('button', { class: 'btn', type: 'button', disabled: busy }, busy ? 'Gerando…' : 'Pagar com Bitcoin');

@@ -188,9 +188,13 @@ const createPaymentRequestSchema = z
       .array(z.enum(['pix', 'bitcoin', 'pix_direto']))
       .max(3)
       .optional(),
-    /** CPF/CNPJ do pagador: obrigatorio no trilho Pix. */
+    /**
+     * Dados do pagador no trilho Pix. Sem `payer_tax_number`, o QR nasce so
+     * quando o pagador informar os dados na pagina de checkout.
+     */
     payer_tax_number: z.string().trim().min(1).max(32).optional(),
     payer_name: z.string().trim().max(200).optional(),
+    payer_email: z.string().trim().email().max(254).optional(),
     description: z.string().trim().max(200).optional(),
     expires_in_seconds: z.number().int().min(30).max(86_400).optional(),
     metadata: z.record(z.string(), z.unknown()).optional(),
@@ -239,6 +243,7 @@ const createPixChargeSchema = z
     currency: z.literal('BRL').default('BRL'),
     payer_tax_number: z.string().trim().min(1).max(32),
     payer_name: z.string().trim().max(200).optional(),
+    payer_email: z.string().trim().email().max(254).optional(),
     metadata: z.record(z.string(), z.unknown()).optional(),
     sandbox_scenario: z.string().trim().min(1).max(80).optional(),
   })
@@ -393,6 +398,7 @@ const createPixCheckoutSchema = z
     amount_cents: z.string().regex(/^\d+$/),
     payer_tax_number: z.string().trim().min(11).max(18),
     payer_name: z.string().trim().max(120).optional(),
+    payer_email: z.string().trim().email().max(254).optional(),
     destination_address: z
       .string()
       .trim()
@@ -532,6 +538,7 @@ export function registerApiRoutes(
   registerCheckoutRoutes(app, {
     paymentIntents: services.paymentIntents,
     ...(services.pixCharges ? { pixCharges: services.pixCharges } : {}),
+    ...(services.paymentRequests ? { paymentRequests: services.paymentRequests } : {}),
   });
   registerUserRoutes(app, services);
 
@@ -809,6 +816,7 @@ export function registerApiRoutes(
           amountBrlCents: body.amount_cents ?? body.amount!,
           payerTaxNumber: body.payer_tax_number,
           ...(body.payer_name ? { payerName: body.payer_name } : {}),
+          ...(body.payer_email ? { payerEmail: body.payer_email } : {}),
           ...(body.metadata ? { metadata: body.metadata } : {}),
           ...(body.sandbox_scenario
             ? { sandboxScenario: body.sandbox_scenario }
@@ -871,6 +879,7 @@ export function registerApiRoutes(
         ...(body.rails ? { rails: body.rails as PaymentRequestRail[] } : {}),
         ...(body.payer_tax_number ? { payerTaxNumber: body.payer_tax_number } : {}),
         ...(body.payer_name ? { payerName: body.payer_name } : {}),
+        ...(body.payer_email ? { payerEmail: body.payer_email } : {}),
         ...(body.description ? { description: body.description } : {}),
         ...(body.expires_in_seconds
           ? { expiresInSeconds: body.expires_in_seconds }
@@ -955,6 +964,7 @@ export function registerApiRoutes(
         amountBrlCents: BigInt(body.amount_cents),
         payerTaxNumber: body.payer_tax_number,
         ...(body.payer_name ? { payerName: body.payer_name } : {}),
+        ...(body.payer_email ? { payerEmail: body.payer_email } : {}),
         ...(body.destination_address
           ? { destinationAddress: body.destination_address }
           : {}),

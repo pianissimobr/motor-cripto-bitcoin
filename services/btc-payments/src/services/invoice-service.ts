@@ -616,8 +616,16 @@ export class InvoiceService {
     if (!row.rails.includes(rail)) throw new ValidationError('meio de pagamento indisponivel nesta fatura');
   }
 
-  /** Pagador escolheu Pix: cria a cobranca (uma so por fatura) com o CPF dele. */
-  async choosePix(id: string, payerTaxNumber: string) {
+  /**
+   * Pagador escolheu Pix: cria a cobranca (uma so por fatura) com os dados
+   * dele. O CPF/CNPJ e o que o provedor exige; nome e e-mail ficam no registro
+   * da cobranca.
+   */
+  async choosePix(
+    id: string,
+    payerTaxNumber: string,
+    payer?: { name?: string | null; email?: string | null },
+  ) {
     let row = await this.findPublic(id);
     if (!row) throw new NotFoundError('fatura nao encontrada');
     row = await this.sync(row);
@@ -633,6 +641,8 @@ export class InvoiceService {
       externalId: `inv_${row.id}`,
       amountBrlCents: row.amountCents,
       payerTaxNumber: tax,
+      ...(payer?.name ? { payerName: payer.name } : {}),
+      ...(payer?.email ? { payerEmail: payer.email } : {}),
       metadata: { invoice_id: row.id, order_id: row.orderId },
     });
     await this.deps.db.update(invoices).set({ pixChargeId: dto.id, updatedAt: this.now() }).where(eq(invoices.id, row.id));

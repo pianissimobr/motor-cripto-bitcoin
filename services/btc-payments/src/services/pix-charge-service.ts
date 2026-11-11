@@ -39,6 +39,7 @@ export type CreatePixChargeInput = {
   amountBrlCents: bigint;
   payerTaxNumber: string;
   payerName?: string | null;
+  payerEmail?: string | null;
   metadata?: Record<string, unknown> | null;
   sandboxScenario?: string | null;
   /**
@@ -66,6 +67,10 @@ export type PixChargeDto = {
     expires_at: string | null;
   };
   payout_id: string | null;
+  /** Dados do pagador (o CPF/CNPJ fica so como hash + 4 ultimos digitos). */
+  payer_name: string | null;
+  payer_email: string | null;
+  payer_tax_last4: string | null;
   /** Identificador end-to-end do Banco Central, depois do pagamento. */
   e2e: string | null;
   error: string | null;
@@ -224,6 +229,9 @@ export class PixChargeService {
         expires_at: iso(charge.expiresAt),
       },
       payout_id: charge.payoutId,
+      payer_name: charge.payerName,
+      payer_email: charge.payerEmail,
+      payer_tax_last4: charge.payerTaxLast4,
       e2e: charge.e2e,
       error: charge.error,
       created_at: charge.createdAt.toISOString(),
@@ -310,6 +318,8 @@ export class PixChargeService {
       // on-chain procura a entrega nesta rede.
       chain: this.deps.config.pix.chain,
       destinationAddress: destination,
+      payerName: input.payerName ?? null,
+      payerEmail: input.payerEmail ?? null,
       payerTaxHash,
       payerTaxLast4,
       metadata: input.metadata ?? null,
@@ -404,6 +414,27 @@ export class PixChargeService {
     );
     if (!charge) throw new NotFoundError('cobranca PIX nao encontrada');
     return this.toDto(charge);
+  }
+
+  /**
+   * Completa os dados do pagador numa cobranca que ja existe.
+   *
+   * Usado quando o lojista informou o CPF no painel (o QR nasceu na hora) e o
+   * nome/e-mail sao pedidos depois, na pagina de checkout.
+   */
+  async updatePayerData(
+    id: string,
+    input: { payerName?: string | null; payerEmail?: string | null },
+  ): Promise<PixChargeDto> {
+    const charge = await this.deps.repos.findPixChargeById(id);
+    if (!charge) throw new NotFoundError('cobranca PIX nao encontrada');
+    const updated = await this.deps.repos.updatePixCharge({
+      id,
+      ...(input.payerName !== undefined ? { payerName: input.payerName } : {}),
+      ...(input.payerEmail !== undefined ? { payerEmail: input.payerEmail } : {}),
+    });
+    if (!updated) throw new NotFoundError('cobranca PIX nao encontrada');
+    return this.toDto(updated);
   }
 
   /**
@@ -610,6 +641,7 @@ export class PixChargeService {
       settledAt: charge.settled_at ? new Date(charge.settled_at) : local.settledAt,
       e2e: charge.e2e ?? local.e2e,
       payerName: charge.payer_name ?? local.payerName,
+      payerEmail: local.payerEmail,
       feeLuniumBps: charge.lunium_fee_bps ?? local.feeLuniumBps,
       feeLuniumFixedCents:
         charge.lunium_fee_fixed_cents !== undefined &&
