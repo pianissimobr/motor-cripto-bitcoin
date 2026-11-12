@@ -195,7 +195,9 @@ const createPaymentRequestSchema = z
     payer_tax_number: z.string().trim().min(1).max(32).optional(),
     payer_name: z.string().trim().max(200).optional(),
     payer_email: z.string().trim().email().max(254).optional(),
+    payer_phone: z.string().trim().max(32).optional(),
     description: z.string().trim().max(200).optional(),
+    success_url: z.string().trim().url().max(1000).optional(),
     expires_in_seconds: z.number().int().min(30).max(86_400).optional(),
     metadata: z.record(z.string(), z.unknown()).optional(),
   })
@@ -880,7 +882,9 @@ export function registerApiRoutes(
         ...(body.payer_tax_number ? { payerTaxNumber: body.payer_tax_number } : {}),
         ...(body.payer_name ? { payerName: body.payer_name } : {}),
         ...(body.payer_email ? { payerEmail: body.payer_email } : {}),
+        ...(body.payer_phone ? { payerPhone: body.payer_phone } : {}),
         ...(body.description ? { description: body.description } : {}),
+        ...(body.success_url ? { successUrl: body.success_url } : {}),
         ...(body.expires_in_seconds
           ? { expiresInSeconds: body.expires_in_seconds }
           : {}),

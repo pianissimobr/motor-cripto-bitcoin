@@ -40,6 +40,7 @@ export type CreatePixChargeInput = {
   payerTaxNumber: string;
   payerName?: string | null;
   payerEmail?: string | null;
+  payerPhone?: string | null;
   metadata?: Record<string, unknown> | null;
   sandboxScenario?: string | null;
   /**
@@ -70,6 +71,7 @@ export type PixChargeDto = {
   /** Dados do pagador (o CPF/CNPJ fica so como hash + 4 ultimos digitos). */
   payer_name: string | null;
   payer_email: string | null;
+  payer_phone: string | null;
   payer_tax_last4: string | null;
   /** Identificador end-to-end do Banco Central, depois do pagamento. */
   e2e: string | null;
@@ -231,6 +233,7 @@ export class PixChargeService {
       payout_id: charge.payoutId,
       payer_name: charge.payerName,
       payer_email: charge.payerEmail,
+      payer_phone: charge.payerPhone,
       payer_tax_last4: charge.payerTaxLast4,
       e2e: charge.e2e,
       error: charge.error,
@@ -320,6 +323,7 @@ export class PixChargeService {
       destinationAddress: destination,
       payerName: input.payerName ?? null,
       payerEmail: input.payerEmail ?? null,
+      payerPhone: input.payerPhone ?? null,
       payerTaxHash,
       payerTaxLast4,
       metadata: input.metadata ?? null,
@@ -424,7 +428,11 @@ export class PixChargeService {
    */
   async updatePayerData(
     id: string,
-    input: { payerName?: string | null; payerEmail?: string | null },
+    input: {
+      payerName?: string | null;
+      payerEmail?: string | null;
+      payerPhone?: string | null;
+    },
   ): Promise<PixChargeDto> {
     const charge = await this.deps.repos.findPixChargeById(id);
     if (!charge) throw new NotFoundError('cobranca PIX nao encontrada');
@@ -432,6 +440,7 @@ export class PixChargeService {
       id,
       ...(input.payerName !== undefined ? { payerName: input.payerName } : {}),
       ...(input.payerEmail !== undefined ? { payerEmail: input.payerEmail } : {}),
+      ...(input.payerPhone !== undefined ? { payerPhone: input.payerPhone } : {}),
     });
     if (!updated) throw new NotFoundError('cobranca PIX nao encontrada');
     return this.toDto(updated);
@@ -642,6 +651,7 @@ export class PixChargeService {
       e2e: charge.e2e ?? local.e2e,
       payerName: charge.payer_name ?? local.payerName,
       payerEmail: local.payerEmail,
+      payerPhone: local.payerPhone,
       feeLuniumBps: charge.lunium_fee_bps ?? local.feeLuniumBps,
       feeLuniumFixedCents:
         charge.lunium_fee_fixed_cents !== undefined &&

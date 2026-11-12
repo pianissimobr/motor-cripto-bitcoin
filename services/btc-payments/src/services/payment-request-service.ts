@@ -42,7 +42,9 @@ export type CreatePaymentRequestInput = {
   payerTaxNumber?: string | null;
   payerName?: string | null;
   payerEmail?: string | null;
+  payerPhone?: string | null;
   description?: string | null;
+  successUrl?: string | null;
   expiresInSeconds?: number;
   metadata?: Record<string, unknown> | null;
   /** Carteira da loja que recebe o USDC (sem ela, a padrao). */
@@ -55,11 +57,13 @@ export type PaymentRequestDto = {
   amount_cents: string;
   currency: 'BRL' | 'USD';
   description: string | null;
+  success_url: string | null;
   status: PaymentRequest['status'];
   /** Trilho que o motor viu pago (`pix` ou `bitcoin`); `null` antes disso. */
   paid_rail: 'pix' | 'bitcoin' | null;
   payer_name: string | null;
   payer_email: string | null;
+  payer_phone: string | null;
   /** `true` quando o CPF/CNPJ ja foi informado e a cobranca Pix ja existe. */
   payer_tax_number_set: boolean;
   expires_at: string | null;
@@ -101,9 +105,11 @@ export type PaymentRequestDto = {
 export type PaymentRequestCheckout = {
   id: string;
   status: PaymentRequest['status'];
+  paid_rail: 'pix' | 'bitcoin' | null;
   amount_cents: string;
   currency: 'BRL' | 'USD';
   description: string | null;
+  success_url: string | null;
   merchant_name: string;
   rails: string[];
   expires_at: string | null;
@@ -119,6 +125,11 @@ export type PaymentRequestCheckout = {
       tax_number_set: boolean;
       name_set: boolean;
       email_set: boolean;
+      phone_set: boolean;
+      name: string | null;
+      email: string | null;
+      phone: string | null;
+      tax_number_last4: string | null;
     };
   };
   bitcoin: {
@@ -226,10 +237,12 @@ export class PaymentRequestService {
       amountFiatCents: input.amountFiatCents,
       currency: input.currency,
       description: input.description ?? null,
+      successUrl: input.successUrl ?? null,
       destinationAddress: input.destinationAddress ?? null,
       rails,
       payerName: input.payerName ?? null,
       payerEmail: input.payerEmail ?? null,
+      payerPhone: input.payerPhone ?? null,
       expiresAt,
       metadata: input.metadata ?? null,
     });
@@ -300,6 +313,7 @@ export class PaymentRequestService {
         ...(input.destinationAddress ? { destinationAddress: input.destinationAddress } : {}),
         ...(input.payerName ? { payerName: input.payerName } : {}),
         ...(input.payerEmail ? { payerEmail: input.payerEmail } : {}),
+        ...(input.payerPhone ? { payerPhone: input.payerPhone } : {}),
         ...(input.metadata ? { metadata: input.metadata } : {}),
       });
       pixChargeId = charge.dto.id;
@@ -392,8 +406,9 @@ export class PaymentRequestService {
   /**
    * Estado publico do checkout: valor, trilhos e o que ja esta pronto.
    *
-   * Nao devolve CPF, nome ou e-mail do pagador — so se cada dado ja foi
-   * informado. O link pode ser encaminhado, e PII nao precisa viajar nele.
+   * O CPF nunca volta: so os 4 ultimos digitos, para o resumo fixo. Nome,
+   * e-mail e telefone voltam porque o proprio pagador os informou e precisa
+   * reve-los ao editar. O link e o token publico do pedido.
    */
   async publicCheckout(id: string): Promise<PaymentRequestCheckout> {
     let request = await this.deps.repos.findPaymentRequestById(id);
@@ -403,7 +418,16 @@ export class PaymentRequestService {
 
     let pix: PaymentRequestCheckout['pix'] = {
       payment: null,
-      payer: { tax_number_set: false, name_set: false, email_set: false },
+      payer: {
+        tax_number_set: false,
+        name_set: false,
+        email_set: false,
+        phone_set: false,
+        name: request.payerName,
+        email: request.payerEmail,
+        phone: request.payerPhone,
+        tax_number_last4: null,
+      },
     };
     if (request.rails.includes('pix') && this.deps.pixCharges) {
       if (request.pixChargeId) {
@@ -420,10 +444,18 @@ export class PaymentRequestService {
         }
         const local = await this.deps.repos.findPixChargeById(request.pixChargeId);
         if (local) {
+          const name = local.payerName ?? request.payerName;
+          const email = local.payerEmail ?? request.payerEmail;
+          const phone = local.payerPhone ?? request.payerPhone;
           pix.payer = {
             tax_number_set: Boolean(local.payerTaxHash),
-            name_set: Boolean(local.payerName ?? request.payerName),
-            email_set: Boolean(local.payerEmail ?? request.payerEmail),
+            name_set: Boolean(name),
+            email_set: Boolean(email),
+            phone_set: Boolean(phone),
+            name,
+            email,
+            phone,
+            tax_number_last4: local.payerTaxLast4,
           };
         }
       } else {
@@ -431,6 +463,11 @@ export class PaymentRequestService {
           tax_number_set: false,
           name_set: Boolean(request.payerName),
           email_set: Boolean(request.payerEmail),
+          phone_set: Boolean(request.payerPhone),
+          name: request.payerName,
+          email: request.payerEmail,
+          phone: request.payerPhone,
+          tax_number_last4: null,
         };
       }
     }
@@ -475,9 +512,11 @@ export class PaymentRequestService {
     return {
       id: request.id,
       status: derived.status,
+      paid_rail: derived.paidRail,
       amount_cents: request.amountFiatCents.toString(),
       currency: request.currency,
       description: request.description,
+      success_url: request.successUrl,
       merchant_name: client?.name ?? '',
       rails: request.rails,
       expires_at: iso(request.expiresAt),
@@ -500,6 +539,7 @@ export class PaymentRequestService {
       payerTaxNumber?: string | null;
       payerName?: string | null;
       payerEmail?: string | null;
+      payerPhone?: string | null;
     },
   ): Promise<PaymentRequestCheckout> {
     let request = await this.deps.repos.findPaymentRequestById(id);
@@ -516,6 +556,9 @@ export class PaymentRequestService {
       : null;
     const payerName = input.payerName?.trim() || existing?.payerName || request.payerName;
     const payerEmail = input.payerEmail?.trim() || existing?.payerEmail || request.payerEmail;
+    const payerPhone = input.payerPhone !== undefined
+      ? (input.payerPhone ?? '').trim() || null
+      : (existing?.payerPhone ?? request.payerPhone);
     if (!payerName) throw new ValidationError('informe o nome de quem vai pagar');
     if (!payerEmail) throw new ValidationError('informe o e-mail de quem vai pagar');
 
@@ -530,11 +573,13 @@ export class PaymentRequestService {
       await this.deps.pixCharges.updatePayerData(existing.id, {
         payerName,
         payerEmail,
+        payerPhone,
       });
       await this.deps.repos.updatePaymentRequest({
         id: request.id,
         payerName,
         payerEmail,
+        payerPhone,
       });
       return this.publicCheckout(request.id);
     }
@@ -549,6 +594,7 @@ export class PaymentRequestService {
       payerTaxNumber: input.payerTaxNumber,
       payerName,
       payerEmail,
+      payerPhone,
       ...(request.destinationAddress
         ? { destinationAddress: request.destinationAddress }
         : {}),
@@ -559,6 +605,7 @@ export class PaymentRequestService {
       pixChargeId: created.dto.id,
       payerName,
       payerEmail,
+      payerPhone,
     });
     return this.publicCheckout(request.id);
   }
@@ -594,6 +641,7 @@ export class PaymentRequestService {
     let pix: PaymentRequestDto['options']['pix'] = null;
     let payerName = request.payerName;
     let payerEmail = request.payerEmail;
+    let payerPhone = request.payerPhone;
     if (request.pixChargeId && this.deps.pixCharges) {
       const charge = await this.deps.pixCharges.getById(
         request.clientId,
@@ -601,6 +649,7 @@ export class PaymentRequestService {
       );
       payerName = charge.payer_name ?? payerName;
       payerEmail = charge.payer_email ?? payerEmail;
+      payerPhone = charge.payer_phone ?? payerPhone;
       pix = {
         charge_id: charge.id,
         status: charge.status,
@@ -651,10 +700,12 @@ export class PaymentRequestService {
       amount_cents: request.amountFiatCents.toString(),
       currency: request.currency,
       description: request.description,
+      success_url: request.successUrl,
       status: derived.status,
       paid_rail: derived.paidRail,
       payer_name: payerName,
       payer_email: payerEmail,
+      payer_phone: payerPhone,
       payer_tax_number_set: request.pixChargeId !== null,
       expires_at: iso(request.expiresAt),
       options: { pix, bitcoin, pix_direto: pixDirect },

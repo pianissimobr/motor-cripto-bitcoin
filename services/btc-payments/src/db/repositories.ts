@@ -430,10 +430,12 @@ export type PaymentRequest = {
   amountFiatCents: bigint;
   currency: 'BRL' | 'USD';
   description: string | null;
+  successUrl: string | null;
   destinationAddress: string | null;
   rails: string[];
   payerName: string | null;
   payerEmail: string | null;
+  payerPhone: string | null;
   status:
     | 'criando'
     | 'pendente'
@@ -465,10 +467,12 @@ export type CreatePaymentRequestInput = {
   amountFiatCents: bigint;
   currency: 'BRL' | 'USD';
   description?: string | null;
+  successUrl?: string | null;
   destinationAddress?: string | null;
   rails: string[];
   payerName?: string | null;
   payerEmail?: string | null;
+  payerPhone?: string | null;
   expiresAt?: Date | null;
   metadata?: Record<string, unknown> | null;
 };
@@ -480,8 +484,10 @@ export type UpdatePaymentRequestInput = {
   swapOrderId?: string | null;
   pixDirect?: PaymentRequest['pixDirect'];
   description?: string | null;
+  successUrl?: string | null;
   payerName?: string | null;
   payerEmail?: string | null;
+  payerPhone?: string | null;
   expiresAt?: Date | null;
   version?: number;
 };
@@ -497,6 +503,7 @@ export type CreatePixChargeInput = {
   destinationAddress?: string | null;
   payerName?: string | null;
   payerEmail?: string | null;
+  payerPhone?: string | null;
   payerTaxHash?: string | null;
   payerTaxLast4?: string | null;
   metadata?: Record<string, unknown> | null;
@@ -517,6 +524,7 @@ export type UpdatePixChargeInput = {
   e2e?: string | null;
   payerName?: string | null;
   payerEmail?: string | null;
+  payerPhone?: string | null;
   feeLuniumBps?: number | null;
   feeLuniumFixedCents?: bigint | null;
   feePartnerBps?: number | null;
@@ -3038,6 +3046,7 @@ export function createRepositories(db: Db): Repositories {
           destinationAddress: input.destinationAddress ?? null,
           payerName: input.payerName ?? null,
           payerEmail: input.payerEmail ?? null,
+          payerPhone: input.payerPhone ?? null,
           payerTaxHash: input.payerTaxHash ?? null,
           payerTaxLast4: input.payerTaxLast4 ?? null,
           metadata: input.metadata ?? null,
@@ -3173,10 +3182,12 @@ export function createRepositories(db: Db): Repositories {
           amountFiatCents: input.amountFiatCents,
           currency: input.currency,
           description: input.description ?? null,
+          successUrl: input.successUrl ?? null,
           destinationAddress: input.destinationAddress ?? null,
           rails: input.rails,
           payerName: input.payerName ?? null,
           payerEmail: input.payerEmail ?? null,
+          payerPhone: input.payerPhone ?? null,
           ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
           metadata: input.metadata ?? null,
         })
@@ -3251,8 +3262,10 @@ export function createRepositories(db: Db): Repositories {
             : {}),
           ...(input.pixDirect !== undefined ? { pixDirect: input.pixDirect } : {}),
           ...(input.description !== undefined ? { description: input.description } : {}),
+          ...(input.successUrl !== undefined ? { successUrl: input.successUrl } : {}),
           ...(input.payerName !== undefined ? { payerName: input.payerName } : {}),
           ...(input.payerEmail !== undefined ? { payerEmail: input.payerEmail } : {}),
+          ...(input.payerPhone !== undefined ? { payerPhone: input.payerPhone } : {}),
           ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
           ...(input.version !== undefined ? { version: input.version } : {}),
           updatedAt: new Date(),
@@ -3886,6 +3899,7 @@ export function createRepositories(db: Db): Repositories {
           ...(input.e2e !== undefined ? { e2e: input.e2e } : {}),
           ...(input.payerName !== undefined ? { payerName: input.payerName } : {}),
           ...(input.payerEmail !== undefined ? { payerEmail: input.payerEmail } : {}),
+          ...(input.payerPhone !== undefined ? { payerPhone: input.payerPhone } : {}),
           ...(input.feeLuniumBps !== undefined
             ? { feeLuniumBps: input.feeLuniumBps }
             : {}),

@@ -819,6 +819,7 @@ export const pixCharges = pgTable(
     e2e: text('e2e'),
     payerName: text('payer_name'),
     payerEmail: text('payer_email'),
+    payerPhone: text('payer_phone'),
     payerTaxHash: text('payer_tax_hash'),
     payerTaxLast4: text('payer_tax_last4'),
     feeLuniumBps: integer('fee_lunium_bps'),
@@ -1147,6 +1148,8 @@ export const paymentRequests = pgTable(
     amountFiatCents: bigint('amount_fiat_cents', { mode: 'bigint' }).notNull(),
     currency: text('currency').$type<'BRL' | 'USD'>().notNull().default('BRL'),
     description: text('description'),
+    /** URL para onde o pagador volta depois de pagar (opcional). */
+    successUrl: text('success_url'),
     /** Carteira escolhida no painel para receber esta cobranca. */
     destinationAddress: text('destination_address'),
     /** Trilhos oferecidos (`pix`, `bitcoin`, `pix_direto`). */
@@ -1157,6 +1160,7 @@ export const paymentRequests = pgTable(
      */
     payerName: text('payer_name'),
     payerEmail: text('payer_email'),
+    payerPhone: text('payer_phone'),
     status: text('status')
       .$type<
         | 'criando'

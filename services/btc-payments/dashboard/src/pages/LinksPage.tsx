@@ -34,7 +34,7 @@ export default function LinksPage() {
     queryKey: ['payments', merchantId, 'request', 'recent'],
     queryFn: () => api<PaymentPage>(`/v1/dash/merchants/${merchantId}/payments?kind=request&limit=10`),
   });
-  const [form, setForm] = useState({ amount: '', currency: 'BRL', description: '', external_id: '', wallet_id: '', payer_tax_number: '' });
+  const [form, setForm] = useState({ amount: '', currency: 'BRL', description: '', external_id: '', wallet_id: '', payer_tax_number: '', success_url: '' });
   const [rails, setRails] = useState({ bitcoin: true, pix: true, pix_direto: false });
   const [taxMode, setTaxMode] = useState<'checkout' | 'now'>('checkout');
   const [created, setCreated] = useState<Created | null>(null);
@@ -68,6 +68,7 @@ export default function LinksPage() {
           ...(rails.pix && taxMode === 'now' && form.payer_tax_number.trim()
             ? { payer_tax_number: form.payer_tax_number.trim() }
             : {}),
+          ...(form.success_url.trim() ? { success_url: form.success_url.trim() } : {}),
         },
       });
       setCreated(result);
@@ -109,6 +110,9 @@ export default function LinksPage() {
             </Field>
             <Field label="Código do pedido (opcional)" hint="Se repetir um código, o painel devolve a mesma cobrança.">
               <input value={form.external_id} onChange={set('external_id')} maxLength={64} />
+            </Field>
+            <Field label="URL de retorno após o pagamento (opcional)" hint="Se vazio, mostramos a confirmação interna do checkout.">
+              <input type="url" value={form.success_url} onChange={set('success_url')} placeholder="https://sua-loja.com/obrigado" maxLength={1000} />
             </Field>
             <fieldset className="rails">
               <legend className="field-label">Meios de pagamento</legend>

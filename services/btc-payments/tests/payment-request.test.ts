@@ -32,10 +32,12 @@ function build(options: { pixKey?: { pixKey: string } | null } = {}): Harness {
         amountFiatCents: input.amountFiatCents as bigint,
         currency: input.currency as 'BRL',
         description: (input.description as string | null) ?? null,
+        successUrl: (input.successUrl as string | null) ?? null,
         destinationAddress: (input.destinationAddress as string | null) ?? null,
         rails: input.rails as string[],
         payerName: (input.payerName as string | null) ?? null,
         payerEmail: (input.payerEmail as string | null) ?? null,
+        payerPhone: (input.payerPhone as string | null) ?? null,
         status: 'criando',
         pixChargeId: null,
         swapOrderId: null,
@@ -322,6 +324,11 @@ describe('PaymentRequestService', () => {
       tax_number_set: true,
       name_set: true,
       email_set: true,
+      phone_set: false,
+      name: 'Maria Souza',
+      email: 'maria@example.com',
+      phone: null,
+      tax_number_last4: '0191',
     });
   });
 

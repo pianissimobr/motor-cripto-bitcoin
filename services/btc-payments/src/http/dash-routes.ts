@@ -74,6 +74,8 @@ const paymentLinkSchema = z
     payer_tax_number: z.string().trim().min(11).max(18).optional(),
     payer_name: z.string().trim().max(200).optional(),
     payer_email: z.string().trim().email().max(254).optional(),
+    /** URL de retorno do lojista depois do pagamento. */
+    success_url: z.string().trim().url().max(1000).optional(),
   })
   .strict();
 
@@ -182,6 +184,7 @@ export function registerDashRoutes(app: FastifyInstance, deps: DashRoutesDeps): 
       payerTaxNumber: body.payer_tax_number,
       payerName: body.payer_name,
       payerEmail: body.payer_email,
+      successUrl: body.success_url,
     });
     return reply.status(201).send(created);
   });

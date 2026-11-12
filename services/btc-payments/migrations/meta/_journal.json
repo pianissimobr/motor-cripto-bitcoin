@@ -232,6 +232,20 @@
       "when": 1794416678110,
       "tag": "0032_uneven_retro_girl",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1794480734176,
+      "tag": "0033_lethal_spiral",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1794480785726,
+      "tag": "0034_eminent_lockheed",
+      "breakpoints": true
     }
   ]
 }

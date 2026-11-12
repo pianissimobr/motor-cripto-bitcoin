@@ -321,6 +321,7 @@ export class DashService {
       payerTaxNumber?: string | undefined;
       payerName?: string | undefined;
       payerEmail?: string | undefined;
+      successUrl?: string | undefined;
     },
   ) {
     if (!this.deps.paymentRequests) throw new ForbiddenError('links de pagamento indisponiveis');
@@ -348,6 +349,7 @@ export class DashService {
       ...(input.payerTaxNumber ? { payerTaxNumber: input.payerTaxNumber } : {}),
       ...(input.payerName ? { payerName: input.payerName } : {}),
       ...(input.payerEmail ? { payerEmail: input.payerEmail } : {}),
+      ...(input.successUrl ? { successUrl: input.successUrl } : {}),
       ...(destinationAddress ? { destinationAddress } : {}),
       metadata: { source: 'painel', user_id: user.id },
     });
