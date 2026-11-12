@@ -234,7 +234,7 @@
     action.classList.toggle('btn-secondary', (generated && !editing) || paid || terminal);
     action.classList.toggle('btn-primary', !(generated && !editing) && !paid && !terminal && !busy);
 
-    hint.style.display = generated && !editing ? 'none' : (isPix ? '' : 'none');
+    hint.style.display = generated && !editing ? 'none' : (isPix && !taxSet ? '' : 'none');
     text(summaryMethod, isBtc ? 'Bitcoin' : isPixDirect ? 'Pix direto' : 'Pix');
     text(trustLabel, isBtc ? 'Bitcoin sem cadastro' : isPixDirect ? 'Pix na chave da loja' : 'Pix instantâneo');
     text(statusPill, paid ? 'Pago' : isBtc ? 'Bitcoin' : isPixDirect ? 'Pix direto' : 'Pix');
