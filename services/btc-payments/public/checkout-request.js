@@ -5,7 +5,8 @@
   if (!page) return;
 
   var id = page.dataset.id;
-  var base = '/pay/request/' + encodeURIComponent(id);
+  var base = page.dataset.base || '/pay/request/' + encodeURIComponent(id);
+  var stateUrl = page.dataset.stateUrl || base + '/state';
 
   var methodsEl = document.getElementById('methods');
   var action = document.getElementById('action');
@@ -103,8 +104,8 @@
     return '***.***.***-' + digits.slice(-4);
   }
 
-  async function request(path, body) {
-    var res = await fetch(base + path, {
+  async function requestUrl(url, body) {
+    var res = await fetch(url, {
       method: body === undefined ? 'GET' : 'POST',
       headers: body === undefined ? {} : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -115,6 +116,14 @@
       throw new Error((data && data.error && data.error.message) || 'Erro ' + res.status);
     }
     return data;
+  }
+
+  async function request(path, body) {
+    return requestUrl(base + path, body);
+  }
+
+  async function fetchState() {
+    return requestUrl(stateUrl);
   }
 
   function showError(message) {
@@ -289,7 +298,8 @@
           payer_phone: telefone.value.trim(),
         };
         if (!isTaxSet()) body.payer_tax_number = cpf.value.trim();
-        state = await request('/pix', body);
+        await request('/pix', body);
+        state = await fetchState();
         generated = true;
         editing = false;
         paid = state.status === 'pago';
@@ -298,7 +308,8 @@
         if (paid) handlePaid();
         else startCountdown(state.pix && state.pix.payment && state.pix.payment.expires_at);
       } else if (method === 'btc') {
-        state = await request('/bitcoin', {});
+        await request('/bitcoin', {});
+        state = await fetchState();
         generated = true;
         editing = false;
         paid = state.status === 'pago';
@@ -420,7 +431,7 @@
 
   async function refresh() {
     try {
-      applyRefresh(await request('/state'));
+      applyRefresh(await fetchState());
     } catch {
       // rede instavel: tenta de novo no proximo ciclo
     }
@@ -480,7 +491,7 @@
     return state && state.pix_direto && state.pix_direto.br_code;
   });
 
-  request('/state')
+  fetchState()
     .then(applyInitial)
     .catch(function (err) { showError(err.message || 'Não foi possível carregar o pagamento.'); });
 

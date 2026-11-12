@@ -113,7 +113,11 @@ const PIX_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
  * Casca do checkout de pedido de pagamento. O `/checkout-request.js` busca o
  * estado e monta as 3 colunas: resumo, pagamento e QR/status.
  */
-function paymentRequestCheckoutHtml(state: PaymentRequestCheckout): string {
+export function paymentRequestCheckoutHtml(
+  state: PaymentRequestCheckout,
+  base = `/pay/request/${state.id}`,
+  stateUrl = `${base}/state`,
+): string {
   const value = formatMoney(state.amount_cents, state.currency);
   const symbol = state.currency === 'USD' ? 'US$' : 'R$';
   const amountOnly = value.slice(symbol.length).trim();
@@ -151,7 +155,7 @@ function paymentRequestCheckoutHtml(state: PaymentRequestCheckout): string {
 <link rel="stylesheet" href="/checkout-request.css">
 </head>
 <body>
-<div class="${pageClass}" id="page" data-id="${escapeHtml(state.id)}">
+<div class="${pageClass}" id="page" data-id="${escapeHtml(state.id)}" data-base="${escapeHtml(base)}" data-state-url="${escapeHtml(stateUrl)}">
   <div class="topbar">
     <div class="brand"><div class="brand-mark">LF</div><div>LibreFlow <span>Pay</span></div></div>
     <div class="secure">
@@ -322,7 +326,7 @@ function paymentRequestCheckoutHtml(state: PaymentRequestCheckout): string {
 </html>`;
 }
 
-function paymentRequestConfirmationHtml(state: PaymentRequestCheckout): string {
+export function paymentRequestConfirmationHtml(state: PaymentRequestCheckout): string {
   const value = formatMoney(state.amount_cents, state.currency);
   return `<!doctype html>
 <html lang="pt-BR">

@@ -10,6 +10,7 @@ import type { Repositories } from '../db/repositories.js';
 import { invoices, storeKeys, type InvoiceStatus } from '../db/schema.js';
 import { ConflictError, NotFoundError, UnauthorizedError, ValidationError } from '../domain/errors.js';
 import type { ApiClient, PixChargeStatus, SwapStatus } from '../domain/types.js';
+import type { PaymentRequestCheckout } from './payment-request-service.js';
 import type { Logger } from '../logger.js';
 import { assertWebhookUrl, defaultHostLookup, type HostLookup } from '../net/webhook-url.js';
 import type { PixChargeService } from './pix-charge-service.js';
@@ -618,18 +619,34 @@ export class InvoiceService {
 
   /**
    * Pagador escolheu Pix: cria a cobranca (uma so por fatura) com os dados
-   * dele. O CPF/CNPJ e o que o provedor exige; nome e e-mail ficam no registro
-   * da cobranca.
+   * dele. O CPF/CNPJ e o que o provedor exige; nome, e-mail e telefone ficam
+   * no registro da cobranca. Se a cobranca ja existe, so completa os dados.
    */
   async choosePix(
     id: string,
-    payerTaxNumber: string,
-    payer?: { name?: string | null; email?: string | null },
+    payerTaxNumber: string | null,
+    payer?: { name?: string | null; email?: string | null; phone?: string | null },
   ) {
     let row = await this.findPublic(id);
     if (!row) throw new NotFoundError('fatura nao encontrada');
     row = await this.sync(row);
     this.assertOpen(row, 'pix');
+
+    if (row.pixChargeId) {
+      if (!this.deps.pixCharges) throw new ValidationError('Pix indisponivel no momento');
+      const charge = await this.deps.repos.findPixChargeById(row.pixChargeId);
+      if (!charge) throw new NotFoundError('cobranca PIX nao encontrada');
+      await this.deps.pixCharges.updatePayerData(charge.id, {
+        ...(payer?.name ? { payerName: payer.name } : {}),
+        ...(payer?.email ? { payerEmail: payer.email } : {}),
+        ...(payer?.phone !== undefined ? { payerPhone: payer.phone || null } : {}),
+      });
+      return this.paymentFor(row, 'pix');
+    }
+
+    if (!payerTaxNumber) {
+      throw new ValidationError('informe o CPF/CNPJ de quem vai pagar');
+    }
     const tax = normalizePayerTax(payerTaxNumber);
     if (row.mode === 'test') {
       await this.deps.db.update(invoices).set({ testRail: 'pix', updatedAt: this.now() }).where(eq(invoices.id, row.id));
@@ -643,6 +660,7 @@ export class InvoiceService {
       payerTaxNumber: tax,
       ...(payer?.name ? { payerName: payer.name } : {}),
       ...(payer?.email ? { payerEmail: payer.email } : {}),
+      ...(payer?.phone ? { payerPhone: payer.phone } : {}),
       metadata: { invoice_id: row.id, order_id: row.orderId },
     });
     await this.deps.db.update(invoices).set({ pixChargeId: dto.id, updatedAt: this.now() }).where(eq(invoices.id, row.id));
@@ -875,6 +893,108 @@ export class InvoiceService {
       // Redireciona so depois do fim: a URL vem da loja, nao do pagador.
       success_url: row.status === 'pago' ? row.successUrl : null,
       cancel_url: row.status === 'expirado' || row.status === 'cancelado' ? row.cancelUrl : null,
+    };
+  }
+
+  /**
+   * Estado no formato do checkout novo de 3 colunas.
+   *
+   * A fatura continua sendo a fonte para IPN e credito; aqui so adaptamos os
+   * dados para a mesma pagina usada pelos pedidos de pagamento.
+   */
+  async checkoutState(id: string): Promise<PaymentRequestCheckout> {
+    const found = await this.findPublic(id);
+    if (!found) throw new NotFoundError('fatura nao encontrada');
+    const row = await this.sync(found);
+    const client = await this.deps.repos.findClientById(row.clientId);
+
+    let pix: PaymentRequestCheckout['pix'] = {
+      payment: null,
+      payer: {
+        tax_number_set: false,
+        name_set: false,
+        email_set: false,
+        phone_set: false,
+        name: null,
+        email: null,
+        phone: null,
+        tax_number_last4: null,
+      },
+    };
+
+    if (row.pixChargeId) {
+      const charge = await this.deps.repos.findPixChargeById(row.pixChargeId);
+      if (charge) {
+        let qrSvg: string | null = null;
+        if (charge.qrCopypaste) {
+          qrSvg = await QRCode.toString(charge.qrCopypaste, {
+            type: 'svg',
+            margin: 1,
+            width: 240,
+          }).catch(() => null);
+        }
+        pix = {
+          payment: {
+            status: charge.status,
+            qr_copypaste: charge.qrCopypaste,
+            qr_svg: qrSvg,
+            expires_at: (charge.expiresAt ?? row.expiresAt)?.toISOString() ?? null,
+          },
+          payer: {
+            tax_number_set: Boolean(charge.payerTaxHash),
+            name_set: Boolean(charge.payerName),
+            email_set: Boolean(charge.payerEmail),
+            phone_set: Boolean(charge.payerPhone),
+            name: charge.payerName,
+            email: charge.payerEmail,
+            phone: charge.payerPhone,
+            tax_number_last4: charge.payerTaxLast4,
+          },
+        };
+      }
+    }
+
+    let bitcoin: PaymentRequestCheckout['bitcoin'] = null;
+    if (row.swapOrderId) {
+      const order = await this.deps.repos.findSwapOrderById(row.swapOrderId);
+      const payment = await this.paymentFor(row, 'bitcoin');
+      if (order && payment && payment.rail === 'bitcoin') {
+        bitcoin = {
+          status: order.status,
+          address: payment.address,
+          amount_btc: payment.amount_btc,
+          bip21: payment.bip21,
+          qr_svg: payment.qr_svg,
+          expires_at: row.expiresAt.toISOString(),
+        };
+      }
+    }
+
+    const status: PaymentRequestCheckout['status'] =
+      row.status === 'pago'
+        ? 'pago'
+        : row.status === 'expirado'
+          ? 'expirado'
+          : row.status === 'cancelado'
+            ? 'cancelado'
+            : 'pendente';
+    const paidRail =
+      row.paidRail === 'pix' || row.paidRail === 'bitcoin' ? row.paidRail : null;
+
+    return {
+      id: row.id,
+      status,
+      paid_rail: paidRail,
+      amount_cents: row.amountCents.toString(),
+      currency: row.currency,
+      description: row.description,
+      success_url: row.status === 'pago' ? row.successUrl : null,
+      merchant_name: client?.name ?? '',
+      rails: row.rails.filter((rail) => rail === 'pix' || rail === 'bitcoin'),
+      expires_at: row.expiresAt.toISOString(),
+      pix,
+      bitcoin,
+      pix_direto: null,
     };
   }
 

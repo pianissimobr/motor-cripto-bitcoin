@@ -3,6 +3,10 @@ import { z } from 'zod';
 import { NotFoundError, UnauthorizedError, ValidationError } from '../domain/errors.js';
 import type { ApiClient } from '../domain/types.js';
 import type { InvoiceService, StoreKeyRow } from '../services/invoice-service.js';
+import {
+  paymentRequestCheckoutHtml,
+  paymentRequestConfirmationHtml,
+} from './checkout-routes.js';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -52,44 +56,22 @@ function storeKeyAuth(invoices: InvoiceService) {
 
 const PUBLIC_POST = { rateLimit: { max: 10, timeWindow: 60_000 } };
 
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
+function sendHtml(reply: FastifyReply, html: string) {
+  return reply
+    .header('cache-control', 'no-store')
+    .header('x-robots-tag', 'noindex, nofollow')
+    .type('text/html; charset=utf-8')
+    .send(html);
 }
 
-/** Esqueleto da pagina; o /invoice.js busca o estado e monta o resto (CSP sem inline). */
-function invoiceHtml(state: { id: string; merchant_name: string; price_amount: string; price_currency: string; description: string | null; mode: string }): string {
-  const symbol = state.price_currency === 'USD' ? 'US$' : 'R$';
-  const [int, frac] = state.price_amount.split('.');
-  const value = `${symbol} ${(int ?? '0').replace(/\B(?=(\d{3})+(?!\d))/g, '.')},${frac ?? '00'}`;
-  return `<!doctype html>
-<html lang="pt-BR">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex,nofollow">
-<meta name="referrer" content="no-referrer">
-<title>Pagamento ${escapeHtml(value)} · ${escapeHtml(state.merchant_name)}</title>
-<link rel="stylesheet" href="/invoice.css">
-</head>
-<body>
-<main class="invoice" id="invoice" data-id="${escapeHtml(state.id)}">
-  ${state.mode === 'test' ? '<div class="test-banner">MODO TESTE · nenhum dinheiro é cobrado</div>' : ''}
-  <header>
-    <div class="merchant">${escapeHtml(state.merchant_name)}</div>
-    <div class="amount">${escapeHtml(value)}</div>
-    ${state.description ? `<div class="desc">${escapeHtml(state.description)}</div>` : ''}
-  </header>
-  <section id="app"><p class="muted">Carregando…</p></section>
-  <footer>Pagamento processado por LibreFlow Pay</footer>
-</main>
-<script src="/invoice.js" defer></script>
-</body>
-</html>`;
+function safeHttpUrl(value: string | null): value is string {
+  if (!value) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 export function registerInvoiceRoutes(app: FastifyInstance, deps: { invoices: InvoiceService }): void {
@@ -138,17 +120,34 @@ export function registerInvoiceRoutes(app: FastifyInstance, deps: { invoices: In
 
   // ---- pagina publica do pagador
 
-  const html = async (request: FastifyRequest, reply: FastifyReply) => {
+  app.get('/i/:id', async (request, reply) => {
     const { id } = parse(idParams, request.params, 'fatura');
-    const state = await invoices.publicState(id);
-    return reply
-      .header('cache-control', 'no-store')
-      .header('x-robots-tag', 'noindex, nofollow')
-      .type('text/html; charset=utf-8')
-      .send(invoiceHtml(state));
-  };
-  app.get('/i/:id', html);
+    const state = await invoices.checkoutState(id);
+    return sendHtml(
+      reply,
+      paymentRequestCheckoutHtml(state, `/i/${id}`, `/i/${id}/checkout-state`),
+    );
+  });
 
+  // Novo estado no formato do checkout de 3 colunas.
+  app.get('/i/:id/checkout-state', async (request, reply) => {
+    const { id } = parse(idParams, request.params, 'fatura');
+    return reply.header('cache-control', 'no-store').send(await invoices.checkoutState(id));
+  });
+
+  app.get('/i/:id/confirmado', async (request, reply) => {
+    const { id } = parse(idParams, request.params, 'fatura');
+    const state = await invoices.checkoutState(id);
+    if (state.status !== 'pago') {
+      return reply.header('cache-control', 'no-store').redirect(`/i/${id}`);
+    }
+    if (safeHttpUrl(state.success_url)) {
+      return reply.header('cache-control', 'no-store').redirect(state.success_url);
+    }
+    return sendHtml(reply, paymentRequestConfirmationHtml(state));
+  });
+
+  // Estado antigo, mantido para integrações e testes existentes.
   app.get('/i/:id/state', async (request, reply) => {
     const { id } = parse(idParams, request.params, 'fatura');
     return reply.header('cache-control', 'no-store').send(await invoices.publicState(id));
@@ -159,17 +158,19 @@ export function registerInvoiceRoutes(app: FastifyInstance, deps: { invoices: In
     const body = parse(
       z
         .object({
-          payer_tax_number: z.string().trim().min(11).max(18),
+          payer_tax_number: z.string().trim().min(11).max(18).optional(),
           payer_name: z.string().trim().min(1).max(200).optional(),
           payer_email: z.string().trim().email().max(254).optional(),
+          payer_phone: z.string().trim().max(32).optional(),
         })
         .strict(),
       request.body ?? {},
       'corpo',
     );
-    return invoices.choosePix(id, body.payer_tax_number, {
+    return invoices.choosePix(id, body.payer_tax_number ?? null, {
       ...(body.payer_name ? { name: body.payer_name } : {}),
       ...(body.payer_email ? { email: body.payer_email } : {}),
+      ...(body.payer_phone !== undefined ? { phone: body.payer_phone } : {}),
     });
   });
 
