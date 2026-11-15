@@ -28,6 +28,7 @@ import { PixChargeService } from './services/pix-charge-service.js';
 import { LuniumLimits } from './services/lunium-limits.js';
 import { SwapService } from './services/swap-service.js';
 import { PaymentRequestService } from './services/payment-request-service.js';
+import { HttpDynamicPixResolver } from './adapters/pix-location/resolver.js';
 import { CashOutService } from './services/cashout-service.js';
 import { AuthoIssuerClient } from './adapters/autho/client.js';
 import { DashAuthService } from './services/dash-auth-service.js';
@@ -187,7 +188,16 @@ export async function main(): Promise<void> {
     const flags = new FlagsService({ repos, logger });
     const cashOut =
       lunium && config.cashout.enabled
-        ? new CashOutService({ repos, lunium, config, logger, alerts, flags, ...(liveLimits ? { liveLimits } : {}) })
+        ? new CashOutService({
+            repos,
+            lunium,
+            config,
+            logger,
+            alerts,
+            flags,
+            dynamicPix: new HttpDynamicPixResolver(),
+            ...(liveLimits ? { liveLimits } : {}),
+          })
         : null;
     const luniumWebhook = pixCharges && lunium
       ? new LuniumWebhookService({

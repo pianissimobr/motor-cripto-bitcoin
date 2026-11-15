@@ -126,6 +126,57 @@ describe('cash-out (regras)', () => {
     await expect(service.quote({ brCode: staticNoAmount, amountBrlCents: 650n })).rejects.toThrow(/BR Code sem valor/);
   });
 
+  it('QR dinamico sem valor: o valor vem do payload conferido e o codigo vai inteiro', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const config = testConfig({
+      PIX_ENABLED: 'true',
+      CASHOUT_ENABLED: 'true',
+      LUNIUM_API_KEY: 'lun_test_key',
+      LUNIUM_WEBHOOK_SECRET: 'whk_test',
+    });
+    const service = new CashOutService({
+      repos: {} as unknown as Repositories,
+      lunium: {
+        previewCashOut: async (body: Record<string, unknown>) => {
+          calls.push(body);
+          return { amount: '4.7', brl_amount: '25.90' };
+        },
+      } as unknown as LuniumClient,
+      config,
+      logger: silentLogger,
+      dynamicPix: {
+        resolve: async () => ({ amountBrlCents: 2590n, key: 'loja@exemplo.com.br', txid: 't1', receiverName: 'LOJA', expiresAt: null }),
+      },
+    });
+    const qr = dynamicQr();
+    await expect(service.quote({ brCode: qr })).resolves.toMatchObject({
+      brl_amount: '25.90',
+      dynamic: { txid: 't1', receiver_name: 'LOJA' },
+    });
+    expect(calls[0]).toMatchObject({ brCode: qr });
+    expect(calls[0]).not.toHaveProperty('brlAmount');
+    await expect(service.quote({ brCode: qr, amountBrlCents: 100n })).rejects.toThrow(/difere do valor da cobranca/);
+  });
+
+  it('QR dinamico: Lunium cotando outro valor derruba a cotacao', async () => {
+    const config = testConfig({
+      PIX_ENABLED: 'true',
+      CASHOUT_ENABLED: 'true',
+      LUNIUM_API_KEY: 'lun_test_key',
+      LUNIUM_WEBHOOK_SECRET: 'whk_test',
+    });
+    const service = new CashOutService({
+      repos: {} as unknown as Repositories,
+      lunium: { previewCashOut: async () => ({ amount: '9', brl_amount: '50.00' }) } as unknown as LuniumClient,
+      config,
+      logger: silentLogger,
+      dynamicPix: {
+        resolve: async () => ({ amountBrlCents: 2590n, key: null, txid: null, receiverName: null, expiresAt: null }),
+      },
+    });
+    await expect(service.quote({ brCode: dynamicQr() })).rejects.toThrow(/valor da cobranca mudou/);
+  });
+
   it('BR Code acima do maximo e recusado (o limite vale sobre o valor do codigo)', async () => {
     const { service } = build();
     const brCode = buildBrCode({ key: 'adm@exemplo.com.br', amount: '300000.00' });

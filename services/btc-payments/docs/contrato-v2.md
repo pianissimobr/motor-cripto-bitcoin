@@ -148,7 +148,13 @@ POST /v1/user/cash-out-charges/quote
   "network": "polygon",
   "amount": "9.97",
   "fee_total_cents": 130,
-  "expires_at": "2026-11-04T10:00:00.000Z"
+  "expires_at": "2026-11-04T10:00:00.000Z",
+  "dynamic": {
+    "txid": "abc123txid",
+    "receiver_name": "LOJA EXEMPLO",
+    "pix_key": "lo•••@exemplo.com.br",
+    "expires_at": "2026-11-04T11:55:00.000Z"
+  }
 }
 ```
 
@@ -156,6 +162,19 @@ Regra: `br_code` é exclusivo de `amount`/`brl_amount`/`pix_key` (400
 `campos_conflitantes` se vierem juntos). **v3:** a cotação é **efêmera** — não
 persiste, não consome `external_id` (D30). O `br_code` é validado pelo motor
 (prefixo EMV + CRC16) e recusado com 400 `br_code_invalido` (D28).
+
+**QR dinâmico sem valor (tag 54 ausente):** o valor não está no código, está no
+payload JWS que o PSP do recebedor publica na URL da tag 26/25. O motor busca,
+confere a assinatura e usa o valor de lá — é ele que vale para os limites, para
+a tela e para conferir a cotação. O código vai **inteiro** para a Lunium, então
+o `txid` chega ao lojista. Se o app informar `amount_cents` diferente do valor
+assinado: 400 `valor do pedido difere do valor da cobranca`. Se a Lunium cotar
+outro `brl_amount`: 400 `valor da cobranca mudou: leia o QR de novo`. Falhas de
+leitura viram 400 com prefixo `QR dinamico:` (`cobranca vencida`, `cobranca
+concluida`, `assinatura da cobranca invalida`, `chave da assinatura fora do
+dominio da cobranca`, etc.). Como o código sempre traz valor agora, `dynamic`
+vem `null` nas cotações por chave ou por QR estático. Detalhes e regras de
+segurança em `docs/pix.md`.
 
 ### C3 — Cria o cash-out
 
@@ -201,7 +220,7 @@ endereço no aceite). `deposit_tag` é para redes com memo (solana, tron, xrp);
 
 | Rota | Escopo | Request | Response |
 |---|---|---|---|
-| `POST /v1/user/cash-out-charges/quote` | `cashout:read` | `{br_code, amount_cents?}` **ou** `{pix_key, pix_key_type?, amount_cents}`, `refund_address?` (sem `external_id`) | `{brl_amount, asset, network, amount, fee_total_cents, expires_at, merchant_name, pix_key, sandbox}` |
+| `POST /v1/user/cash-out-charges/quote` | `cashout:read` | `{br_code, amount_cents?}` **ou** `{pix_key, pix_key_type?, amount_cents}`, `refund_address?` (sem `external_id`) | `{brl_amount, asset, network, amount, fee_total_cents, expires_at, merchant_name, pix_key, sandbox, dynamic}` |
 | `POST /v1/user/cash-out-charges` | `cashout:write` | `{external_id}` + o mesmo destino da cotação, `refund_address?` | ordem (C3), `status: pendente` |
 | `POST /v1/user/cash-out-charges/:id/accept` | `cashout:write` | — | ordem com `deposit_address` e `amount_asset_minor`; cotação expirada → `400 quote_expired` |
 | `GET /v1/user/cash-out-charges/:id` | `cashout:read` | — | ordem (C3) |

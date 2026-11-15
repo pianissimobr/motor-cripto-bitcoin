@@ -315,6 +315,49 @@ do banco do usuario, entao o pedido fica `pendente` ate uma confirmacao
 (manual, ou por um PSP no futuro). O mesmo QR, do lado do pagador, e um Pix
 comum: qualquer aplicativo de banco le.
 
+## QR dinamico no cash-out (payload assinado)
+
+O QR dinamico nao traz a chave e, quase sempre, tambem nao traz o valor: traz
+a URL da cobranca (tag 26, subtag 25 do BR Code). O PSP do recebedor publica
+nessa URL um **JWS** com valor, chave, `txid` e status. Para sacar USDC -> Pix
+num QR dinamico o motor precisa desse valor: ele alimenta os limites, a tela e
+a conferencia da cotacao.
+
+A leitura fica em `src/adapters/pix-location/resolver.ts`. A URL vem de um QR,
+ou seja, de **dado hostil**, entao:
+
+| Regra | Por que |
+|---|---|
+| so `https`, sem porta e sem `userinfo` | o QR nao escolhe o destino da requisicao: `http://`, `host:8080` e `user:pass@host` sao recusados |
+| sem redirecionamento (`redirect: error`) | um 302 mudaria o host destino depois da checagem |
+| timeout de 8 s e limite de 64 KB | o PSP do recebedor nao pode travar a cotacao |
+| IP literal, `localhost`, `.local`, `.internal`, DNS privado/CGNAT/link-local recusados | SSRF: o motor nao pode ser usado para bater na rede interna |
+| `alg` so assimetrico (RS/PS/ES 256-512) | `none` e HS* deixariam o atacante assinar com a propria chave |
+| `jku` no mesmo dominio da cobranca | regra do BACEN: a chave e do PSP, nao de terceiro |
+| status `ATIVA` e dentro da validade | cobranca paga ou vencida nao se paga de novo |
+
+Validade: `/cob` (imediata) usa `calendario.criacao` + `expiracao` (segundos);
+`/cobv` (com vencimento) usa `dataDeVencimento` + `validadeAposVencimento`
+(dias, padrao 30) e paga `valor.final`.
+
+Na cotacao (`POST /v1/user/cash-out-charges/quote`) e na criacao do cash-out:
+
+- o codigo vai **inteiro** para a Lunium (`brCode`), preservando o `txid` que a
+  loja precisa para conciliar;
+- o valor lido no PSP e o que vale para os limites e para a tela. Se o app
+  mandar `amount_cents` diferente: `400` `valor do pedido difere do valor da
+  cobranca`;
+- se a Lunium cotar `brl_amount` diferente do valor lido, a cotacao cai:
+  `400` `valor da cobranca mudou: leia o QR de novo` (o PSP mudou a cobranca
+  entre as duas leituras);
+- o titular consultado no DICT passa a ser o da chave do payload assinado;
+- a cotacao devolve o que veio assinado no campo `dynamic` (C2 do
+  `docs/contrato-v2.md`);
+- erros do resolvedor entram como `400` com prefixo `QR dinamico:` (por
+  exemplo `QR dinamico: cobranca vencida`);
+- sem o resolvedor injetado no servico, QR dinamico sem valor continua
+  recusado como antes.
+
 ## Regras
 
 - Sem cancelamento na Lunium: cancelamento local so antes de `paid`.

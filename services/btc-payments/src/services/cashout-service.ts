@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { AppConfig } from '../config.js';
 import { LuniumError, type LuniumCashOut, type LuniumClient } from '../adapters/lunium/client.js';
 import { BrCodeError, maskPixKey, parseBrCode } from '../domain/brcode.js';
+import { DynamicPixError, type DynamicPixCharge, type DynamicPixResolver } from '../adapters/pix-location/resolver.js';
 import {
   assertCashOutTransition,
   isFinalCashOutStatus,
@@ -69,6 +70,11 @@ export type CashOutQuoteDto = {
    * — o app precisa da resposta para nao assinar.
    */
   sandbox: boolean;
+  /**
+   * QR dinamico: o que o PSP do recebedor publicou (JWS conferido). O valor
+   * do Pix vem daqui quando o QR nao traz a tag 54.
+   */
+  dynamic: { txid: string | null; receiver_name: string | null; pix_key: string | null; expires_at: string | null } | null;
 };
 
 export type CashOutDto = {
@@ -116,6 +122,8 @@ export type CashOutServiceDeps = {
   flags?: { get(): Promise<{ flags: AppFlags }> };
   repos: Repositories;
   lunium: LuniumClient;
+  /** Busca e confere o payload do QR dinamico. Sem ele, QR dinamico sem valor e recusado. */
+  dynamicPix?: DynamicPixResolver;
   config: AppConfig;
   logger: Logger;
   alerts?: AlertService;
@@ -169,7 +177,7 @@ export class CashOutService {
     sandboxScenario?: string | null;
   }): Promise<CashOutQuoteDto> {
     await this.assertEnabled();
-    const target = this.resolveTarget(input);
+    const target = await this.resolveTarget(input);
     await this.assertWithinLimits(target.amountBrlCents);
     const preview = await this.deps.lunium.previewCashOut({
       asset: this.deps.config.cashout.asset,
@@ -180,6 +188,11 @@ export class CashOutService {
         ? { sandboxScenario: input.sandboxScenario }
         : {}),
     });
+    // Cobranca dinamica: a Lunium le o valor no PSP do recebedor. Se ela
+    // cotar outro valor, algo mudou entre as duas leituras: nao segue.
+    if (target.dynamic && preview.brl_amount && decimalToCents(preview.brl_amount) !== target.amountBrlCents) {
+      throw new ValidationError('valor da cobranca mudou: leia o QR de novo');
+    }
     return {
       asset: 'USDC',
       network: 'polygon',
@@ -191,8 +204,18 @@ export class CashOutService {
       expires_at: preview.expires_at ?? null,
       merchant_name: preview.merchant_name ?? null,
       pix_key: preview.pix_key ? maskPixKey(preview.pix_key) : null,
-      recipient: await this.lookupRecipient(input),
+      recipient: await this.lookupRecipient(
+        target.dynamic?.key ? { pixKey: target.dynamic.key, pixKeyType: null } : input,
+      ),
       sandbox: this.isSandbox(),
+      dynamic: target.dynamic
+        ? {
+            txid: target.dynamic.txid,
+            receiver_name: target.dynamic.receiverName,
+            pix_key: target.dynamic.key ? maskPixKey(target.dynamic.key) : null,
+            expires_at: iso(target.dynamic.expiresAt),
+          }
+        : null,
     };
   }
 
@@ -237,7 +260,7 @@ export class CashOutService {
     input: CreateCashOutInput,
   ): Promise<{ dto: CashOutDto; reused: boolean }> {
     await this.assertEnabled();
-    const target = this.resolveTarget({
+    const target = await this.resolveTarget({
       amountBrlCents: input.amountBrlCents,
       pixKey: input.pixKey,
       pixKeyType: input.pixKeyType,
@@ -566,14 +589,16 @@ export class CashOutService {
    * Com BR Code, o valor e o recebedor vem de dentro do codigo — e o motor
    * confere o CRC16 (D28).
    */
-  private resolveTarget(input: {
+  private async resolveTarget(input: {
     amountBrlCents?: bigint | null | undefined;
     pixKey?: string | null | undefined;
     pixKeyType?: string | null | undefined;
     brCode?: string | null | undefined;
-  }): {
+  }): Promise<{
     /** Valor efetivo do Pix, em centavos. */
     amountBrlCents: bigint;
+    /** Cobranca dinamica resolvida (JWS conferido), quando for o caso. */
+    dynamic?: DynamicPixCharge;
     /** Corpo para a Lunium: BR Code **ou** chave+valor, nunca os dois. */
     body: {
       amount?: string;
@@ -582,7 +607,7 @@ export class CashOutService {
       pixKeyType?: string;
       brCode?: string;
     };
-  } {
+  }> {
     const hasBrCode = Boolean(input.brCode);
     const hasKey = Boolean(input.pixKey);
 
@@ -606,9 +631,31 @@ export class CashOutService {
           'valor do pedido difere do valor do BR Code',
         );
       }
+      // QR dinamico sem a tag 54: o valor esta no payload assinado que o PSP
+      // do recebedor publica na URL. O codigo vai inteiro para a Lunium (o
+      // `txid` da cobranca chega ao lojista); o valor conferido serve para os
+      // limites, a tela e para conferir a cotacao.
+      if (codeAmount == null && parsed.dynamic && parsed.locationUrl && this.deps.dynamicPix) {
+        let charge: DynamicPixCharge;
+        try {
+          charge = await this.deps.dynamicPix.resolve(parsed.locationUrl);
+        } catch (err) {
+          if (err instanceof DynamicPixError) {
+            throw new ValidationError(`QR dinamico: ${err.message}`);
+          }
+          throw err;
+        }
+        if (input.amountBrlCents != null && input.amountBrlCents !== charge.amountBrlCents) {
+          throw new ValidationError('valor do pedido difere do valor da cobranca');
+        }
+        return {
+          amountBrlCents: charge.amountBrlCents,
+          dynamic: charge,
+          body: { brCode: input.brCode as string },
+        };
+      }
       // QR sem valor nao vai como BR Code: a Lunium so paga cobranca com
-      // valor (medido em producao). O estatico vira chave + valor no app; o
-      // dinamico sem valor no codigo nao tem como ser pago aqui.
+      // valor (medido em producao). O estatico vira chave + valor no app.
       if (codeAmount == null) {
         throw new ValidationError(
           parsed.dynamic
