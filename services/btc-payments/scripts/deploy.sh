@@ -7,7 +7,11 @@
 #   ./scripts/deploy.sh            # deploy do HEAD
 #   ./scripts/deploy.sh <revisao>  # deploy de um commit especifico
 #
-# O SSH vai por kombitech (Tailscale) e dai para vps-tarsila.
+# O SSH vai por kombitech (Tailscale) e dai para vps-tarsila. Quando a maquina
+# ja alcanca a VPS direto (Tailscale no proprio host), use JUMP=- para pular o
+# salto:
+#
+#   JUMP=- ./scripts/deploy.sh
 set -euo pipefail
 
 # scripts/ -> btc-payments/ -> services/ -> raiz do repositorio
@@ -16,6 +20,16 @@ REV=${1:-HEAD}
 JUMP=${JUMP:-kombi@kombitech}
 TARGET=${TARGET:-vps-tarsila}
 DEST=${DEST:-/opt/motor-cripto}
+
+# Roda um comando na VPS, com ou sem host de salto. O corpo continua entre
+# aspas simples no lado da VPS: nada e expandido antes de chegar la.
+remote() {
+  if [ -z "$JUMP" ] || [ "$JUMP" = "-" ]; then
+    ssh -o BatchMode=yes "$TARGET" "$1"
+  else
+    ssh -o BatchMode=yes "$JUMP" "ssh -o BatchMode=yes $TARGET '$1'"
+  fi
+}
 
 cd "$REPO_ROOT"
 COMMIT=$(git rev-parse "$REV")
@@ -29,24 +43,22 @@ echo "deploy de $COMMIT ($REV) para $TARGET:$DEST"
 #
 # O `.env.production` NUNCA e tocado: ele nao esta no git e e onde mora o
 # segredo da VPS.
-git archive --format=tar "$COMMIT" | ssh -o BatchMode=yes "$JUMP" \
-  "ssh -o BatchMode=yes $TARGET 'rm -rf $DEST/services/btc-payments/src \
+git archive --format=tar "$COMMIT" | remote "rm -rf $DEST/services/btc-payments/src \
      $DEST/services/btc-payments/public $DEST/services/btc-payments/migrations \
      $DEST/services/btc-payments/docs $DEST/services/btc-payments/scripts \
      $DEST/services/btc-payments/tests $DEST/services/btc-payments/dist \
      $DEST/legacy $DEST/docs \
-   && tar xf - -C $DEST && echo $COMMIT > $DEST/REVISION'"
+   && tar xf - -C $DEST && echo $COMMIT > $DEST/REVISION"
 
 # Confere que o codigo chegou: sem isso, um caminho errado no archive deixa a
 # VPS com a versao antiga e o servico sobe com codigo velho.
-ssh -o BatchMode=yes "$JUMP" "ssh -o BatchMode=yes $TARGET \
-  'grep -q "$COMMIT" $DEST/REVISION || { echo REVISION nao atualizado; exit 1; }'"
+remote "grep -q \"$COMMIT\" $DEST/REVISION || { echo REVISION nao atualizado; exit 1; }"
 
-ssh -o BatchMode=yes "$JUMP" "ssh -o BatchMode=yes $TARGET 'cd $DEST/services/btc-payments && \
+remote "cd $DEST/services/btc-payments && \
   docker compose -p motor-cripto --env-file .env.production \
   -f docker-compose.prod.yml -f docker-compose.vps.yml \
   up -d --build migrate api worker && \
   for i in \$(seq 1 30); do curl -sf http://127.0.0.1:4580/health >/dev/null && break; sleep 2; done && \
-  echo ready: \$(curl -s http://127.0.0.1:4580/ready)'"
+  echo ready: \$(curl -s http://127.0.0.1:4580/ready)"
 
 echo "deploy concluido: $COMMIT"

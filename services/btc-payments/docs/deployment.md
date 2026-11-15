@@ -28,6 +28,23 @@ HTTPS para os webhooks do LNbits e da Lunium.
 | Monitoramento | 2 vCPU, 4 GB, 100 GB | Separado, HA |
 | Backup | Offsite criptografado | 3-2-1 com teste de restore |
 
+## Deploy na VPS
+
+O codigo vai por `git archive` (a VPS nao tem acesso ao repositorio) e o
+container e reconstruido. Segredos e `.env.production` ficam so na VPS.
+
+```bash
+cd services/btc-payments
+./scripts/deploy.sh            # HEAD
+./scripts/deploy.sh <revisao>  # um commit especifico
+JUMP=- ./scripts/deploy.sh     # sem host de salto (quando a VPS e alcancavel direto)
+```
+
+O script apaga `src/ public/ migrations/ docs/ scripts/ tests/ dist/` antes de
+extrair o archive: o que saiu do commit sai do servidor. Depois grava o commit
+em `REVISION`, sobe `migrate`, `api` e `worker` com
+`docker-compose.prod.yml -f docker-compose.vps.yml` e espera `/health`.
+
 ## Regras de operacao
 
 - API e worker usam o mesmo Postgres e a mesma `DATA_ENCRYPTION_KEY`.
