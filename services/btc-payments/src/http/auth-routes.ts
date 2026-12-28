@@ -31,6 +31,9 @@ const registerSchema = z
   .object({ email, password, merchant_name: z.string().trim().min(1).max(80).optional(), altcha })
   .strict();
 const emailSchema = z.object({ email, altcha }).strict();
+const codeStatusSchema = z
+  .object({ email, request_id: z.string().trim().min(1).max(128) })
+  .strict();
 const loginSchema = z.object({ email, password: z.string().min(1).max(200), altcha }).strict();
 const verifySchema = z.union([
   z.object({ token: z.string().min(1).max(200) }).strict(),
@@ -131,6 +134,18 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       ...(result.verificationToken ? { verification_token: result.verificationToken } : {}),
     };
   });
+
+  // A tela do codigo pergunta algumas vezes o que houve com o e-mail
+  // (entregue, atrasado, recusado). Corpo vazio = nada a dizer.
+  app.post(
+    '/auth/code-status',
+    { config: { rateLimit: { max: 30, timeWindow: 60_000 } } },
+    async (request, reply) => {
+      const body = parse(codeStatusSchema, request.body ?? {}, 'corpo');
+      const status = await auth.codeStatus(body.email, body.request_id);
+      return reply.header('cache-control', 'no-store').send(status);
+    },
+  );
 
   app.post('/auth/verify-email', { config: STRICT }, async (request) => {
     const body = parse(verifySchema, request.body ?? {}, 'corpo');

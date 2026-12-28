@@ -175,6 +175,20 @@ maybeDescribe('painel: conta e sessao (integration)', () => {
       const reg = await app.inject({ method: 'POST', url: '/auth/register', payload: { email: 'h@ex.com', password: 'senha-forte-123', altcha: 'ok' } });
       expect(reg.json()).toEqual({ request_id: 'req-1' });
 
+      // A tela pergunta o que houve com o e-mail do codigo.
+      const status = (payload: Record<string, string>) =>
+        app.inject({ method: 'POST', url: '/auth/code-status', payload });
+      expect((await status({ email: 'h@ex.com', request_id: 'req-1' })).json()).toEqual({});
+      autho.statuses.set('req-1', { delivery: 'delivered', message: 'confira o spam' });
+      expect((await status({ email: 'h@ex.com', request_id: 'req-1' })).json()).toEqual({
+        delivery: 'delivered',
+        message: 'confira o spam',
+      });
+      // Sem conta, ou com o pedido de outra pessoa, nada a dizer.
+      expect((await status({ email: 'ninguem@ex.com', request_id: 'req-1' })).json()).toEqual({});
+      expect((await status({ email: 'h@ex.com', request_id: 'req-9' })).json()).toEqual({});
+      expect((await status({ email: 'h@ex.com' })).statusCode).toBe(400);
+
       const bad = await app.inject({ method: 'POST', url: '/auth/verify-email', payload: { email: 'h@ex.com', request_id: 'req-1', code: '000000' } });
       expect(bad.statusCode).toBe(400);
       // Token local nao vale com o authO ligado.

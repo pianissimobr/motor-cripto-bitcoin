@@ -27,6 +27,11 @@ export function signAuthoBody(secret: string, timestamp: string, nonce: string, 
   return createHmac('sha256', secret).update(`${timestamp}.${nonce}.${body}`).digest('hex');
 }
 
+export type AuthoCodeStatus = {
+  delivery: 'delivered' | 'delayed' | 'refused';
+  message: string;
+};
+
 export class AuthoIssuerClient {
   private readonly url: string;
   private readonly fetchImpl: typeof fetch;
@@ -82,6 +87,25 @@ export class AuthoIssuerClient {
       throw new ValidationError('codigo invalido');
     }
     return { email: data.email, purpose: String(data.purpose ?? '') };
+  }
+
+  /**
+   * O que houve com o e-mail de um codigo pendente, com a frase pronta para a
+   * tela ("confira o spam", "o provedor recusou o endereco"). Null quando nao ha
+   * o que dizer; nunca lanca erro, porque e so um aviso a mais.
+   */
+  async codeStatus(input: { requestId: string; subject: string }): Promise<AuthoCodeStatus | null> {
+    try {
+      const response = await this.signed('/issuer/codes/status', input);
+      if (!response.ok) return null;
+      const data = (await response.json()) as { delivery?: unknown; message?: unknown };
+      if (data.delivery !== 'delivered' && data.delivery !== 'delayed' && data.delivery !== 'refused') {
+        return null;
+      }
+      return { delivery: data.delivery, message: String(data.message ?? '') };
+    } catch {
+      return null;
+    }
   }
 
   private async signed(path: string, payload: Record<string, unknown>): Promise<Response> {

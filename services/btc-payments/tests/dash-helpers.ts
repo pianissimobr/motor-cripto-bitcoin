@@ -31,6 +31,12 @@ export class FakeAutho {
     }
     return { email: hit.email, purpose: hit.purpose };
   }
+  /** Situacao do e-mail por requestId; o teste preenche. */
+  statuses = new Map<string, { delivery: 'delivered' | 'delayed' | 'refused'; message: string }>();
+  async codeStatus(input: { requestId: string; subject: string }) {
+    const hit = this.issued.find((i) => i.requestId === input.requestId && i.subject === input.subject);
+    return (hit && this.statuses.get(hit.requestId)) ?? null;
+  }
 }
 
 export class MemoryEmailSender implements EmailSender {
