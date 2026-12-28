@@ -5,6 +5,7 @@ import { api, ApiError, errorText } from '../api';
 import { solveAltcha } from '../altcha';
 import { Alert, Field } from '../components/ui';
 import { useSession } from '../session';
+import { useDeliveryNotice } from '../delivery';
 
 type AuthConfig = { signup_enabled: boolean; altcha: boolean; email_code: boolean };
 
@@ -194,6 +195,7 @@ export function VerifyPage() {
   const [info, setInfo] = useState<string | null>(
     state.resend ? 'Seu e-mail ainda não foi confirmado. Peça um novo código abaixo.' : null,
   );
+  const delivery = useDeliveryNotice(email, devToken ? null : requestId);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -241,6 +243,7 @@ export function VerifyPage() {
       {info && <Alert kind="info">{info}</Alert>}
       {error && <Alert>{error}</Alert>}
       {devToken && <Alert kind="warn">Ambiente de desenvolvimento: confirmação sem e-mail.</Alert>}
+      {delivery && <Alert kind="info">{delivery}</Alert>}
       <form onSubmit={submit} className="stack">
         <Field label="E-mail">
           <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
@@ -278,6 +281,7 @@ export function ForgotPage() {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const delivery = useDeliveryNotice(email, devToken ? null : requestId);
 
   async function request(event: FormEvent) {
     event.preventDefault();
@@ -332,6 +336,7 @@ export function ForgotPage() {
       ) : (
         <form onSubmit={reset} className="stack">
           <Alert kind="info">Se houver uma conta com esse e-mail, o código chega em instantes.</Alert>
+          {delivery && <Alert kind="info">{delivery}</Alert>}
           {!devToken && (
             <Field label="Código">
               <input inputMode="numeric" pattern="\d{6}" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} required autoFocus />

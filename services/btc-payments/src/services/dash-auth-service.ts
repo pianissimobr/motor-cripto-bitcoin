@@ -456,6 +456,21 @@ export class DashAuthService {
     return this.deps.repos.revokeUserSessions(user.id, current.id);
   }
 
+  /**
+   * O que houve com o e-mail do codigo (cadastro ou troca de senha), para a
+   * tela avisar. Vazio sem authO, sem conta ou sem novidade.
+   */
+  async codeStatus(email: string, requestId: string): Promise<{ delivery?: string; message?: string }> {
+    if (!this.deps.autho) return {};
+    const normalized = this.normalizeEmail(email);
+    if (!(await this.deps.repos.findUserByEmail(normalized))) return {};
+    const status = await this.deps.autho.codeStatus({
+      requestId,
+      subject: this.subjectFor(normalized),
+    });
+    return status ?? {};
+  }
+
   /** "Esqueci a senha". Mesma resposta exista ou nao a conta. */
   async forgotPassword(
     email: string,
